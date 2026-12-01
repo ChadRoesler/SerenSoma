@@ -35,7 +35,47 @@ async function copyLogs() {
   }
 }
 
-document.addEventListener("DOMContentLoaded", () => { watch("/api/about", 5000, paintAbout, e => { $("facts").textContent = why(e); }); });
+document.addEventListener("DOMContentLoaded", () => {
+  watch("/api/about", 5000, paintAbout, e => { $("facts").textContent = why(e); });
+  statusOpen();
+});
+
+// ── Status: one fold-out card per body, its own state and its own parts (Chad's drawing, 1 Dec 2026) ──
+const ST = { open: {}, timer: null };
+async function statusOpen() {
+  clearTimeout(ST.timer);
+  let t;
+  try { t = await getJson("/bodies"); } catch (e) { $("stBodies").innerHTML = `<p class="msg tiny bad">${escapeHtml(why(e))}</p>`; return; }
+  if (!t.bodies.length) {
+    $("stBodies").innerHTML = '<div class="card"><p class="muted tiny">No bodies yet. Plug a StackChan in and set it up on the Bodies tab.</p></div>';
+    return;
+  }
+  const cards = await Promise.all(t.bodies.map(async b => {
+    const [s, ap] = await Promise.all([
+      b.url ? getJson(`/bodies/${encodeURIComponent(b.name)}/status`).catch(e => ({ error: e.message })) : Promise.resolve({ error: "hasn't checked in yet" }),
+      getJson(`/appendages?body=${encodeURIComponent(b.name)}`).catch(() => null)]);
+    return { b, s, ap };
+  }));
+  $("stBodies").innerHTML = cards.map(({ b, s, ap }) => {
+    const online = !s.error, open = ST.open[b.name] ?? (b.driven || cards.length === 1);
+    const p = s.power || {};
+    const facts = online ? [
+      ["Firmware", s.firmware], ["Up", ago(Math.round((s.uptimeMs || 0) / 1000))], ["Battery", `${s.batteryLevel ?? "?"}%${s.charging ? ", charging" : ""}`],
+      ["USB", p.usbGood ? `${(p.usbMv / 1000).toFixed(2)} V` : "no"], ["Chip", p.chipTempC != null ? `${p.chipTempC} °C` : "?"],
+      ["Free memory", `${Math.round((s.freeInternalHeap || 0) / 1024)} KB inside`], ["Address", b.url], ["MAC", b.mac || "?"],
+    ] : [["Not answering", s.error], ["Address", b.url || "none yet"], ["MAC", b.mac || "?"]];
+    const robotSays = ap && ap.robot && ap.robot.reported ? ap.robot.appendages : null;
+    const parts = robotSays ? robotSays.map(a => `<li>${a.ok ? "✓" : "✗"} ${escapeHtml(a.name)} <span class="muted">${escapeHtml(a.kind)}</span>${a.ok ? "" : ` <span class="bad tiny">${escapeHtml(a.error || "")}</span>`}</li>`)
+                        : (ap ? ap.plan.filter(a => a.on).map(a => `<li>${escapeHtml(a.name)} <span class="muted">${escapeHtml(a.kind)}, planned</span></li>`) : []);
+    return `<details class="card stbody" ${open ? "open" : ""} ontoggle="ST.open['${b.name}'] = this.open">
+      <summary><b>${escapeHtml(b.name)}</b> <span class="muted tiny">${b.vacant ? "vacant" : "worn by " + escapeHtml(b.occupant)}${b.driven ? " · driven" : ""}${b.bench ? " · bench" : ""}</span>
+        <span class="tiny ${online ? "ok" : "bad"}">${online ? "● online" : "○ offline"}</span></summary>
+      <div class="stgrid"><div class="facts">${facts.map(([k, v]) => `<span>${escapeHtml(k)}</span><b>${escapeHtml(v ?? "?")}</b>`).join("")}</div>
+        <div class="stparts"><h4>Appendages</h4><ul class="tiny">${parts.join("") || '<li class="muted">nothing attached</li>'}</ul></div></div>
+    </details>`;
+  }).join("");
+  if (document.querySelector('[data-tab="status"].active')) ST.timer = setTimeout(statusOpen, 10000);
+}
 
 // ── Set up and Firmware: this box's own routes ──────────────────────
 // Their own fetch: api() keeps only the status, and here the reason is the useful part
@@ -98,8 +138,9 @@ async function setupCard() {
 async function loadFirmware() {
   let f;
   try { f = await (await call("/firmware", {})).json(); } catch (e) { say("fwMsg", e.message, true); return; }
-  $("fwFacts").innerHTML = [["Releases from", f.repo || "?"]]
-    .map(([k, v]) => `<span>${escapeHtml(k)}</span><b>${escapeHtml(v)}</b>`).join("");
+  $("fwFacts").innerHTML = "";
+  if (document.activeElement !== $("fwRepo")) $("fwRepo").value = f.repo || "";
+  $("fwRepo").title = f.repo_custom ? "set here; empty it and Use it to go back to the config's" : "the config's";
   // Every robot, what it runs and what's armed for it; and where an install goes (30 Nov 2026: two bodies).
   const bodies = f.bodies || [], armedFor = f.armed_for || {};
   $("fwBodies").innerHTML = bodies.map(b => {
@@ -132,6 +173,14 @@ async function loadFirmware() {
   document.querySelectorAll("#firmware button[data-fwdrop]").forEach(b => b.onclick = () => removeFirmware(b.dataset.fwdrop));
 }
 const FW_SHOWN = 3;
+
+async function fwRepoSave() {
+  try {
+    const r = await (await post("/firmware/repo", { repo: $("fwRepo").value.trim() })).json();
+    say("fwMsg", r.custom ? `Releases come from ${r.repo} now.` : `Back to the config's: ${r.repo}.`);
+    loadFirmware();
+  } catch (e) { say("fwMsg", e.message, true); }
+}
 
 async function removeFirmware(version) {
   if (!confirm(`Remove ${version} from this box? The robot is not touched. A release can be fetched again; ` +
@@ -967,10 +1016,17 @@ function diagOpen() {
 // firmware/docs/appendages.md is the design. The plan and its pin check are this box's; "Send to the
 // robot" makes the ticked ones the robot's list. Against firmware from before the registry the robot
 // reports nothing and the Diagnostics pane says so.
-const AP = { data: null, sel: null, level: 20, secs: 5 };   // 20: 1.6% of torch, inside what was comfortable in a dark room
+const AP = { data: null, sel: null, level: 20, secs: 5, body: "" };
+const apQ = () => AP.body ? `?body=${encodeURIComponent(AP.body)}` : "";   // which body's parts (1 Dec 2026)   // 20: 1.6% of torch, inside what was comfortable in a dark room
 async function apOpen() {
   fanRead();
-  try { AP.data = await getJson("/appendages"); say("apMsg", ""); }
+  try {
+    const t = await getJson("/bodies");
+    if (!AP.body) AP.body = (t.bodies.find(b => b.driven) || t.bodies[0] || {}).name || "";
+    $("apBody").innerHTML = t.bodies.map(b => `<option value="${escapeHtml(b.name)}">${escapeHtml(b.name)}${b.driven ? " (driven)" : ""}${b.bench ? " (bench)" : ""}</option>`).join("");
+    $("apBody").value = AP.body;
+  } catch (e) { /* an older Soma without bodies: the driven robot, as before */ }
+  try { AP.data = await getJson(`/appendages${apQ()}`); say("apMsg", ""); }
   catch (e) { say("apMsg", why(e), true); return; }
   if (!AP.data.plan.some(a => a.name === AP.sel)) AP.sel = AP.data.plan.length ? AP.data.plan[0].name : null;
   apPaint();
@@ -999,7 +1055,7 @@ function apUnits() {
 async function apAddUnit() {
   const unit = $("apUnit").value, port = $("apPort").value, name = $("apUnitName").value.trim();
   try {
-    AP.data = await (await post("/appendages/catalogue", { unit, port, name })).json();
+    AP.data = await (await post(`/appendages/catalogue${apQ()}`, { unit, port, name })).json();
     say("apMsg", `Added to the list on Port ${port}. Check the pins, then Send to the robot.`);
     $("apUnitName").value = "";
     apPaint(); apUnits();
@@ -1007,7 +1063,7 @@ async function apAddUnit() {
 }
 async function apSave(plan) {
   try {
-    AP.data = await (await call("/appendages", { method: "PUT", headers: { "Content-Type": "application/json" },
+    AP.data = await (await call(`/appendages${apQ()}`, { method: "PUT", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ appendages: plan }) })).json();
     say("apMsg", "Kept.");
   } catch (e) { say("apMsg", e.message, true); }
@@ -1093,7 +1149,7 @@ function apPaint() {
 // One of an appendage's own actions, passed through to the robot. Its answer is its new state.
 async function apAct(name, body) {
   try {
-    const ans = await (await call(`/appendages/${encodeURIComponent(name)}`, { method: "POST",
+    const ans = await (await call(`/appendages/${encodeURIComponent(name)}${apQ()}`, { method: "POST",
       headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).json();
     const there = ((AP.data.robot || {}).appendages || []).find(x => x.name === name);
     if (there && ans.state) there.state = ans.state;
@@ -1129,9 +1185,9 @@ $("fanRead").onclick = fanRead;
 
 // The ticked appendages become the robot's whole list, and it restarts to read it.
 async function apApply() {
-  if (!confirm("Save the ticked appendages on the robot? It restarts to read the list, which takes about a minute.")) return;
+  if (!confirm(`Save the ticked appendages on ${AP.body || "the robot"}? It restarts to read the list, which takes about a minute.`)) return;
   try {
-    const ans = await (await call("/appendages/apply", { method: "POST" })).json();
+    const ans = await (await call(`/appendages/apply${apQ()}`, { method: "POST" })).json();
     const names = Object.keys(ans.sent);
     say("apMsg", `Sent ${names.length ? names.join(", ") : "an empty list"}. The robot is restarting; open this tab again in a minute.`);
   } catch (e) { say("apMsg", e.message, true); }
@@ -1220,21 +1276,25 @@ async function usbSetup() {
 
 function bodiesDraw() {
   const d = BD.data, when = t => t ? new Date(t * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "never";
-  const rows = d.bodies.map(b => `<tr>
-      <td><b>${escapeHtml(b.name)}</b>${b.driven ? ' <span class="muted tiny">driven</span>' : ""}${b.bench ? ' <span class="muted tiny">bench</span>' : ""}</td>
-      <td>${b.vacant ? '<span class="muted">vacant</span>' : escapeHtml(b.occupant)}</td>
-      <td class="tiny">${escapeHtml(b.url || "not on the network yet")}${b.mac ? `<br><span class="muted">${escapeHtml(b.mac)}</span>` : ""}</td>
-      <td class="tiny">${escapeHtml(when(b.seen))}</td>
-      <td class="tiny">${escapeHtml(b.step)}</td>
-      <td class="row">
-        <button class="btn" onclick="bodiesOccupy('${b.name}')">${b.vacant ? "Embody" : "Occupant"}</button>
-        <button class="btn" onclick="bodiesBench('${b.name}', ${!b.bench})">${b.bench ? "Not bench" : "Bench"}</button>
-        <button class="btn" onclick="bodiesRename('${b.name}')">Rename</button>
-        ${b.url ? `<button class="btn" onclick="bodiesStatus('${b.name}')">Status</button>` : ""}
-        ${b.driven ? "" : `<button class="btn" onclick="bodiesDrive('${b.name}')">Make driven</button>`}
-        ${b.driven ? "" : `<button class="btn" onclick="bodiesRemove('${b.name}')">Remove</button>`}
-      </td></tr>`).join("");
-  $("bdTable").innerHTML = `<table><tr><th>Body</th><th>Occupant</th><th>Where</th><th>Last check-in</th><th>Step</th><th></th></tr>${rows}</table>` +
+  // One row a body, as Chad drew it (1 Dec 2026): name (double-click renames), occupant, address, MAC, status;
+  // bench and driven; get status; remove. Its step, last check-in and any error fold out under it.
+  const rows = d.bodies.map(b => `<div class="card"><div class="bdrow">
+      <span class="name" title="double-click to rename" ondblclick="bodiesRename('${b.name}')">${escapeHtml(b.name)}</span>
+      <span class="tiny" title="click to change who wears it" style="cursor:pointer" onclick="bodiesOccupy('${b.name}')">${b.vacant ? '<span class="muted">vacant</span>' : escapeHtml(b.occupant)}</span>
+      <span class="tiny">${escapeHtml(b.url ? b.url.replace(/^https?:\/\//, "").replace(/:8080$/, "") : "no address yet")}</span>
+      <span class="tiny muted">${escapeHtml(b.mac || "no MAC yet")}</span>
+      <span class="flags tiny">
+        <label><input type="checkbox" ${b.bench ? "checked" : ""} onchange="bodiesBench('${b.name}', this.checked)"> bench</label>
+        <label><input type="checkbox" ${b.driven ? "checked disabled" : ""} onchange="this.checked && bodiesDrive('${b.name}')"> driven</label>
+      </span>
+      <span class="row">
+        ${b.url ? `<button class="btn" onclick="bodiesStatus('${b.name}')">Get status</button>` : ""}
+        ${b.driven ? "" : `<button class="btn" onclick="bodiesRemove('${b.name}')">✖ Remove</button>`}
+      </span></div>
+      <details><summary class="tiny muted">${escapeHtml(b.step)}</summary>
+        <div class="facts tiny"><span>Last check-in</span><b>${escapeHtml(when(b.seen))}</b><span>Added</span><b>${escapeHtml(when(b.added))}</b></div>
+        <div class="msg tiny" id="bdMsg-${escapeHtml(b.name)}"></div></details></div>`).join("");
+  $("bdTable").innerHTML = (rows || '<p class="muted tiny">No bodies yet: plug one in below.</p>') +
     `<p class="muted tiny">${escapeHtml(d.note)}</p>`;
   $("bdCardFor").innerHTML = d.bodies.filter(b => !b.driven).map(b => `<option>${escapeHtml(b.name)}</option>`).join("") ||
     "<option disabled>add a body first</option>";
@@ -1275,11 +1335,15 @@ async function bodiesRemove(name) {
   catch (e) { say("bdMsg", e.message, true); }
 }
 async function bodiesStatus(name) {
-  say("bdMsg", `Asking ${name}...`);
+  // The answer, or the error, goes in that body's own fold-out, opened (Chad's drawing: "status info if errors here").
+  const id = `bdMsg-${name}`, box = $(id);
+  if (box) box.closest("details").open = true;
+  say(id, `Asking ${name}...`);
   try {
     const s = await getJson(`/bodies/${encodeURIComponent(name)}/status`);
-    say("bdMsg", `${name}: firmware ${s.firmware || "?"}, up ${Math.round((s.uptimeMs || 0) / 60000)} min, battery ${s.batteryLevel ?? "?"}%.`);
-  } catch (e) { say("bdMsg", e.message, true); }
+    say(id, `Firmware ${s.firmware || "?"}, up ${Math.round((s.uptimeMs || 0) / 60000)} min, battery ${s.batteryLevel ?? "?"}%` +
+            `${s.charging ? ", charging" : ""}, ${Math.round((s.freeInternalHeap || 0) / 1024)} KB free inside.`);
+  } catch (e) { say(id, e.message, true); }
 }
 async function bodiesAdd() {
   const name = $("bdName").value.trim(), occupant = $("bdOccupant").value.trim() || null;

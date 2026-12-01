@@ -410,6 +410,15 @@ class Link:
         # The same for every other body, by its name (30 Nov 2026, Chad: "if i have both up who gets what?"):
         # offered at that body's own check-in, known by its token.
         self.firmware_armed_bodies: dict[str, dict] = {}
+        # Where releases come from: the config's, unless the Firmware tab set another (1 Dec 2026, Chad's drawing:
+        # "Releases from: editable field for custom stuffs"). Kept in <state>/firmware_repo.
+        self.config_repo = getattr(args, "firmware_repo", "")
+        try:
+            saved = (Path(getattr(args, "state", STATE)) / "firmware_repo").read_text(encoding="utf-8").strip()
+            if saved:
+                args.firmware_repo = saved
+        except OSError:
+            pass
         self.clock = VoiceClock()   # how long each leg of a turn took (timing.py); no words in it
         self.heard_recent = []      # what was heard since this server started, for GET /heard
         self.heard_event = asyncio.Event()  # set, and replaced, each time something is heard
@@ -906,6 +915,7 @@ class Link:
             "bodies": [{"name": b["name"], "driven": b["driven"], "firmware": v, "online": v is not None}
                        for b, v in zip(rows, versions)],
             "repo": getattr(self.args, "firmware_repo", ""),
+            "repo_custom": getattr(self.args, "firmware_repo", "") != self.config_repo,
         })
 
     # GitHub's release CDN answers 504 (and crawls) for a while after a release is published:
@@ -945,6 +955,25 @@ class Link:
             except fw.FirmwareError as e:
                 errors.append(str(e))
         raise fw.FirmwareError("; ".join(errors))
+
+    async def firmware_repo_set(self, request):
+        """POST /firmware/repo {"repo": "owner/name"}: where Fetch looks for fw-v* releases. An empty one goes back
+        to the config's. Kept across restarts."""
+        self.authorized(request)
+        try:
+            repo = str((await request.json()).get("repo") or "").strip()
+        except Exception:  # noqa: BLE001
+            raise web.HTTPBadRequest(text='expected {"repo": "owner/name"}')
+        path = Path(getattr(self.args, "state", STATE)) / "firmware_repo"
+        if not repo:
+            path.unlink(missing_ok=True)
+            self.args.firmware_repo = self.config_repo
+            return web.json_response({"repo": self.args.firmware_repo, "custom": False})
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,39}/[A-Za-z0-9_.-]{1,100}", repo):
+            raise web.HTTPBadRequest(text="a GitHub repository is owner/name, like ChadRoesler/SerenSoma")
+        path.write_text(repo + "\n", encoding="utf-8")
+        self.args.firmware_repo = repo
+        return web.json_response({"repo": repo, "custom": True})
 
     async def firmware_fetch(self, request):
         """POST /firmware/fetch {"version": "latest" | "0.1.1"}: the release's update zip, checked
@@ -1553,6 +1582,7 @@ def make_app(link: "Link", viewer_html: str = "") -> web.Application:
     app.router.add_post("/robot/config", link.robot_config)
     app.router.add_post("/robot/soma.yaml", link.robot_card)
     app.router.add_get("/firmware", link.firmware_get)
+    app.router.add_post("/firmware/repo", link.firmware_repo_set)
     app.router.add_post("/firmware/fetch", link.firmware_fetch)
     app.router.add_put("/firmware/upload", link.firmware_upload)
     app.router.add_post("/firmware/install", link.firmware_install)

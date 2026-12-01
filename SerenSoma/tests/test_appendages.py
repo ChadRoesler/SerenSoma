@@ -168,7 +168,7 @@ def test_send_to_the_robot_saves_the_ticked_ones_and_restarts_it(tmp_path):
         clash = await client.post("/appendages/apply", headers=auth)
         return sent.status, await sent.json(), clash.status, await clash.text(), (await client.post("/appendages/apply")).status
     status, body, clash, why, unasked = _serve(tmp_path, go, robot_has_appendages=True, seen=seen)
-    assert (status, body) == (200, {"ok": True, "sent": {"light": "flashlight en=9"}, "rebooting": True})
+    assert (status, body) == (200, {"ok": True, "body": "one", "sent": {"light": "flashlight en=9"}, "rebooting": True})
     assert seen == [("/api/config", "robot-secret", {"appendages": {"light": "flashlight en=9"}, "reboot": True})]
     assert clash == 400 and "GPIO 8 is claimed" in why and unasked == 401      # a plan that can't work never reaches it
 

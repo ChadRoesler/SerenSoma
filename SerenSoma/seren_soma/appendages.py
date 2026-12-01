@@ -269,22 +269,45 @@ def from_catalogue(unit: str, port: str, name: str) -> list[dict]:
 
 
 class Appendages:
+    """Each body's own parts list (1 Dec 2026, Chad: every body's status shows its own appendages). ?body=<name>
+    on every route picks the body; with none it's the driven robot, whose list is the original appendages.json."""
+
     def __init__(self, link, state: Path):
         self.link = link
-        self.file = state / "appendages.json"
+        self.state = Path(state)
+        self.file = self.state / "appendages.json"
 
-    def load(self) -> list[dict]:
+    def target(self, request) -> dict:
+        """The body a request is about: its plan file, its address and its token."""
+        name = request.query.get("body", "")
+        bodies = getattr(self.link, "bodies", None)
+        b = None
+        if name and bodies is not None:
+            b = next((r for r in bodies.load() if r["name"] == name), None)
+            if b is None:
+                raise web.HTTPNotFound(text=f"no body called {name}")
+        if b is None or b["driven"]:
+            driven = b["name"] if b else next((r["name"] for r in bodies.load() if r["driven"]), None) if bodies else None
+            return {"name": driven, "driven": True, "file": self.file, "url": self.link.args.robot_url,
+                    "headers": dict(self.link.robot_headers())}
+        return {"name": b["name"], "driven": False, "file": self.state / f"appendages-{b['name']}.json",
+                "url": b["url"], "headers": {"X-StackChan-Token": bodies.token_of(b)}}
+
+    def load(self, t: dict) -> list[dict]:
         try:
-            return clean_plan(json.loads(self.file.read_text(encoding="utf-8")))
+            return clean_plan(json.loads(t["file"].read_text(encoding="utf-8")))
         except (OSError, ValueError):
+            if not t["driven"]:
+                return []      # a body Soma doesn't drive starts with nothing on it
             return [dict(a, pins=dict(a["pins"]), opts=dict(a["opts"])) for a in DEFAULT_PLAN]
 
-    async def robot(self) -> dict:
+    async def robot(self, t: dict) -> dict:
         """What the robot itself says it carries. Firmware without the registry has no such route."""
-        url = f"{self.link.args.robot_url.rstrip('/')}/api/appendages"
+        if not t["url"]:
+            return {"reported": False, "why": f"{t['name']} hasn't checked in yet, so there's no address to ask"}
+        url = f"{t['url'].rstrip('/')}/api/appendages"
         try:
-            async with self.link.http.get(url, headers=dict(self.link.robot_headers()),
-                                          timeout=ClientTimeout(total=4)) as r:
+            async with self.link.http.get(url, headers=t["headers"], timeout=ClientTimeout(total=4)) as r:
                 if r.status == 404:
                     return {"reported": False, "why": "this firmware has no appendages yet: it needs a build with the registry"}
                 if r.status != 200:
@@ -293,41 +316,43 @@ class Appendages:
         except (ClientError, asyncio.TimeoutError, ValueError) as e:
             return {"reported": False, "why": f"the robot didn't answer: {e or type(e).__name__}"}
 
-    def answer(self, plan: list[dict], robot: dict) -> dict:
-        return {"plan": plan, "check": check(plan), "kinds": KINDS, "free_pins": {str(k): v for k, v in FREE_PINS.items()},
+    def answer(self, t: dict, plan: list[dict], robot: dict) -> dict:
+        return {"body": t["name"], "driven": t["driven"], "plan": plan, "check": check(plan), "kinds": KINDS,
+                "free_pins": {str(k): v for k, v in FREE_PINS.items()},
                 "robot": robot, "catalogue": catalogue(), "ports": PORT_WIRES}
 
     async def get(self, request):
         self.link.authorized(request)
-        return web.json_response(self.answer(self.load(), await self.robot()))
+        t = self.target(request)
+        return web.json_response(self.answer(t, self.load(t), await self.robot(t)))
 
     async def put(self, request):
         """PUT /appendages: the whole plan, replacing what was kept. A plan with pin problems is still
         kept; they're the point of looking at it. The robot only gets it once the firmware reads it."""
         self.link.authorized(request)
+        t = self.target(request)
         try:
             plan = clean_plan(await request.json())
         except PlanError as e:
             raise web.HTTPBadRequest(text=str(e))
         except ValueError:
             raise web.HTTPBadRequest(text="expected JSON")
-        self.file.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.file.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"appendages": plan}, indent=1), encoding="utf-8")
-        tmp.replace(self.file)
-        return web.json_response(self.answer(plan, await self.robot()))
+        self._save(t, plan)
+        return web.json_response(self.answer(t, plan, await self.robot(t)))
 
-    def _save(self, plan: list[dict]) -> None:
-        self.file.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.file.with_suffix(".tmp")
+    def _save(self, t: dict, plan: list[dict]) -> None:
+        f = t["file"]
+        f.parent.mkdir(parents=True, exist_ok=True)
+        tmp = f.with_suffix(".tmp")
         tmp.write_text(json.dumps({"appendages": plan}, indent=1), encoding="utf-8")
-        tmp.replace(self.file)
+        tmp.replace(f)
 
     async def add_unit(self, request):
         """POST /appendages/catalogue {"unit", "port", "name"?}: a catalogue unit plugged into a port, added to
         the plan ticked, each part on its wire's pin. Parts already in the plan by the same name are replaced.
         Nothing goes to the robot until Send."""
         self.link.authorized(request)
+        t = self.target(request)
         try:
             body = await request.json()
             entries = from_catalogue(str(body.get("unit", "")), str(body.get("port", "")), str(body.get("name") or ""))
@@ -336,21 +361,22 @@ class Appendages:
         except (ValueError, AttributeError):
             raise web.HTTPBadRequest(text='expected {"unit", "port", "name"?}')
         names = {e["name"] for e in entries}
-        plan = [a for a in self.load() if a["name"] not in names] + entries
+        plan = [a for a in self.load(t) if a["name"] not in names] + entries
         try:
             plan = clean_plan({"appendages": plan})
         except PlanError as e:
             raise web.HTTPBadRequest(text=str(e))
-        self._save(plan)
-        return web.json_response(self.answer(plan, await self.robot()))
+        self._save(t, plan)
+        return web.json_response(self.answer(t, plan, await self.robot(t)))
 
-    async def _to_robot(self, path: str, body: dict):
+    async def _to_robot(self, t: dict, path: str, body: dict):
         """POST to the robot and hand back (status, its JSON). The robot's own refusals come back as
         they are: its reasons are written for a person."""
-        url = f"{self.link.args.robot_url.rstrip('/')}{path}"
+        if not t["url"]:
+            raise web.HTTPConflict(text=f"{t['name']} hasn't checked in yet, so there's no address to send to")
+        url = f"{t['url'].rstrip('/')}{path}"
         try:
-            async with self.link.http.post(url, headers=dict(self.link.robot_headers()), json=body,
-                                           timeout=ClientTimeout(total=8)) as r:
+            async with self.link.http.post(url, headers=t["headers"], json=body, timeout=ClientTimeout(total=8)) as r:
                 try:
                     return r.status, await r.json(content_type=None)
                 except ValueError:
@@ -363,18 +389,19 @@ class Appendages:
         it, since the registry reads the list at boot. Refused, with the reasons, while a ticked one has a
         pin problem or is of a kind the firmware doesn't have: the robot would only refuse it at boot."""
         self.link.authorized(request)
-        plan = self.load()
+        t = self.target(request)
+        plan = self.load(t)
         try:
             lines = robot_list(plan)
         except PlanError as e:
             raise web.HTTPBadRequest(text=str(e))
-        status, answer = await self._to_robot("/api/config", {"appendages": lines, "reboot": True})
+        status, answer = await self._to_robot(t, "/api/config", {"appendages": lines, "reboot": True})
         if status == 404:
             raise web.HTTPBadGateway(text="this robot's firmware has no /api/config: update it first")
         if status != 200 or "appendages" not in (answer or {}).get("changed", []):
             raise web.HTTPBadGateway(text="the robot didn't take the list: its firmware is from before the "
                                           "appendage registry, or it answered " + str(status))
-        return web.json_response({"ok": True, "sent": lines, "rebooting": bool(answer.get("rebooting"))})
+        return web.json_response({"ok": True, "body": t["name"], "sent": lines, "rebooting": bool(answer.get("rebooting"))})
 
     async def act(self, request):
         """POST /appendages/<name> {"action": "on", "level": 24, "ms": 5000}: one of that appendage's own
@@ -389,7 +416,7 @@ class Appendages:
             raise web.HTTPBadRequest(text="expected JSON")
         if not isinstance(body, dict) or not isinstance(body.get("action"), str):
             raise web.HTTPBadRequest(text='expected {"action": "..."}')
-        status, answer = await self._to_robot(f"/api/appendages/{name}", body)
+        status, answer = await self._to_robot(self.target(request), f"/api/appendages/{name}", body)
         if answer is None:
             raise web.HTTPBadGateway(text="this firmware has no appendages yet: it needs a build with the registry"
                                      if status == 404 else f"the robot answered {status} with something that isn't JSON")

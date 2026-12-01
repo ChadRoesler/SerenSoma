@@ -244,3 +244,16 @@ def test_when_the_api_door_fails_the_web_one_is_tried(tmp_path):
         return await link._asset([(broken, {}), (url, {})], "downloading SHA256SUMS")
     body, tries = _github(tmp_path, [200], go)
     assert body == b"sums" and tries == 1
+
+
+def test_where_releases_come_from_can_be_changed_and_put_back(tmp_path):
+    async def go(client, auth, link, rebooted):
+        set_ = await client.post("/firmware/repo", headers=auth, json={"repo": "someone/their-fork"})
+        bad = await client.post("/firmware/repo", headers=auth, json={"repo": "not a repo"})
+        now = await (await client.get("/firmware", headers=auth)).json()
+        back = await (await client.post("/firmware/repo", headers=auth, json={"repo": ""})).json()
+        return set_.status, bad.status, now["repo"], now["repo_custom"], back
+    ok, bad, repo, custom, back = _serve(tmp_path, go)
+    assert ok == 200 and bad == 400 and repo == "someone/their-fork" and custom
+    assert back == {"repo": "ChadRoesler/SerenSoma", "custom": False}
+    assert not (tmp_path / "state" / "firmware_repo").exists()

@@ -163,12 +163,21 @@ def test_a_blank_voice_is_left_to_lodestar(tmp_path):
 
 
 def test_the_page_builds_the_body_set_up_and_firmware_included():
+    """1 Dec 2026, Chad's drawing: Status, Bodies, Firmware, Appendages, Diagnostics, Logs, in that order. Set up
+    is gone as a tab; sending settings to a robot on the network lives on Bodies now."""
+    import re
     from pathlib import Path
 
     from seren_meninges.viewer import render_from_dir
     html = render_from_dir(Path(voice.__file__).parent / "viewer" / "ui", title="SerenSoma", brand="Seren<b>Soma</b>")
-    for want in ('data-tab="setup"', 'data-tab="firmware"', 'id="suSend"', 'id="fwFetch"', "/robot/config", "/firmware/install"):
+    for want in ('data-tab="firmware"', 'id="suSend"', 'id="fwFetch"', 'id="fwRepo"', 'id="apBody"', 'id="stBodies"',
+                 "/robot/config", "/firmware/install", "/firmware/repo"):
         assert want in html, want
+    assert 'data-tab="setup"' not in html
+    tabs = re.findall(r'class="tab" data-tab="(\w+)"', html)
+    assert tabs == ["status", "bodies", "firmware", "appendages", "diagnostics", "logs"]
+    bodies = html[html.index('<section class="view" id="bodies">'):]
+    assert 'id="suSend"' in bodies[:bodies.index("</section>")]   # folded into Bodies
 
 
 def test_the_dead_air_timer_starts_from_the_yaml_and_then_is_live(tmp_path):
