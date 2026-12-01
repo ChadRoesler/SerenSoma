@@ -1,0 +1,26 @@
+# M5 Unit Key: one mechanical key with an SK6812 light under it.
+# https://docs.m5stack.com/en/unit/Unit_Key  (PinMap: GND, 5V, LED DIN, KEY_OUT)
+#
+# Two parts on one Grove cable: the key's switch and its light. M5 lists the signal wires yellow then
+# white, so LED DIN is yellow and KEY_OUT white. Chad's is on Port A (30 Nov 2026); M5 designed it for
+# Port B, which on this robot is just as plain. Never Port C: that's the LLM module's serial link, and a
+# press would short it to ground.
+
+appendage: 1
+name: key
+title: M5 Unit Key
+by: Chad and Wren
+ports: [A, B]
+
+parts:
+  - name: "{name}"
+    kind: button
+    wire: white          # KEY_OUT, a switch to ground with the pull-up on
+    provides: [button]
+  - name: "{name}_light"
+    kind: pixel
+    wire: yellow         # LED DIN, one SK6812
+    opts: {count: "1"}
+    # A light that means something, not a lamp (Psycheion, 30 Nov): never `provides: light`, or the
+    # "look at someone" gesture could pick one pixel to light a face with.
+    provides: [indicator]

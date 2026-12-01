@@ -1,7 +1,7 @@
 # M5 Unit FlashLight (U152), stock, torch mode: the base file for a light.
 #
 # A draft of the appendage file format in firmware/docs/appendages.md ("Appendage files").
-# Nothing reads this file yet; the firmware's pwm kind and Soma's import are still to build.
+# Soma's catalogue reads `parts` (30 Nov 2026); the firmware's pwm kind, which would read `pwm`, is still to build.
 
 appendage: 1
 name: light
@@ -9,6 +9,15 @@ title: M5 Unit FlashLight (U152), stock, torch mode
 by: Chad and Wren
 kind: pwm
 provides: [light]
+ports: [A, B]
+
+# What the firmware drives today (its "flashlight" kind, 19 Nov 2026), until the pwm kind reads `pwm:` below.
+# Its enable line is the yellow wire: G9 on Port B, G2 on Port A.
+parts:
+  - name: "{name}"
+    kind: flashlight
+    wire: yellow
+    provides: [light]
 
 pins:
   en: {hint: "Port B, the yellow wire", default: 9}

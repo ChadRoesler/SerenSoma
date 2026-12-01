@@ -1420,6 +1420,24 @@ esp_err_t handle_appendages(httpd_req_t* req)
     return send_json(req, root);
 }
 
+/** GET /api/appendages/events?after=N: the buttons' presses, releases and holds since seq N (30 Nov 2026). */
+esp_err_t handle_appendage_events(httpd_req_t* req)
+{
+    if (!token_ok(req)) {
+        return send_error(req, "401 Unauthorized", "bad or missing token");
+    }
+    char query[32] = {0};
+    char value[12] = {0};
+    uint32_t after = 0;
+    if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK &&
+        httpd_query_key_value(query, "after", value, sizeof(value)) == ESP_OK) {
+        after = static_cast<uint32_t>(std::strtoul(value, nullptr, 10));
+    }
+    cJSON* root = appendages::events(after);
+    cJSON_AddBoolToObject(root, "ok", true);
+    return send_json(req, root);
+}
+
 esp_err_t handle_appendage_act(httpd_req_t* req)
 {
     if (!token_ok(req)) {
@@ -1917,7 +1935,7 @@ void start_httpd()
     config.ctrl_port        = CONFIG_STACKCHAN_CONTROL_PORT + 1;
     config.max_open_sockets = 4;
     config.lru_purge_enable = true;
-    config.max_uri_handlers = 32;  // 31 routes; past the cap a route silently fails to register
+    config.max_uri_handlers = 36;  // 32 routes (30 Nov 2026); past the cap a route silently fails to register
     // For /api/appendages/<name>. A route with no * in it still matches only itself.
     config.uri_match_fn = httpd_uri_match_wildcard;
 #ifdef CONFIG_STACKCHAN_CAMERA
@@ -1990,6 +2008,7 @@ void start_httpd()
         {"/api/servo", HTTP_POST, handle_servo_set, nullptr},
         {"/api/screen-touch", HTTP_GET, handle_screen_touch, nullptr},
         {"/api/appendages", HTTP_GET, handle_appendages, nullptr},
+        {"/api/appendages/events", HTTP_GET, handle_appendage_events, nullptr},
         {"/api/ambient", HTTP_GET, handle_ambient, nullptr},
         {"/api/appendages/*", HTTP_POST, handle_appendage_act, nullptr},
         {"/api/bench-llm", HTTP_POST, handle_bench_llm, nullptr},

@@ -1,0 +1,21 @@
+# M5 Unit Dual Button (U025): a red button and a blue one.
+# https://docs.m5stack.com/en/unit/Unit_Dual_Button  (PinMap: GND, 5V, Red Btn, Blue Btn)
+#
+# Two buttons on one Grove cable, red on the yellow wire and blue on the white, each a switch to ground.
+# Chad's is on Port B (30 Nov 2026), where it was designed to go: red G9, blue G8.
+
+appendage: 1
+name: buttons
+title: M5 Unit Dual Button
+by: Chad and Wren
+ports: [A, B]
+
+parts:
+  - name: "{name}_red"
+    kind: button
+    wire: yellow
+    provides: [button]
+  - name: "{name}_blue"
+    kind: button
+    wire: white
+    provides: [button]

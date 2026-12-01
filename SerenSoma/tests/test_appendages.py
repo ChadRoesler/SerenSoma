@@ -63,7 +63,7 @@ def test_the_bodys_infrared_pins_are_not_free():
             {"name": "sw", "kind": "switch", "on": True, "pins": {"in": 5}, "opts": {}}]
     assert ap.check(ap.clean_plan({"appendages": plan}))["problems"] == [
         "the base uses GPIO 5 (the body's infrared LED)", "the base uses GPIO 10 (the body's infrared receiver)"]
-    assert set(ap.FREE_PINS) == {1, 2, 8, 9, 17, 18}
+    assert set(ap.FREE_PINS) == {1, 2, 8, 9}             # Port C is the LLM module's serial link (30 Nov 2026)
 
 
 def test_the_default_plan_is_what_is_plugged_in():
@@ -201,3 +201,53 @@ def test_firmware_from_before_the_registry_is_said_plainly_for_actions_too(tmp_p
     status, text, apply_status = _serve(tmp_path, go)
     assert status == 502 and "needs a build with the registry" in text and apply_status == 502
 
+
+
+
+# ── units from the catalogue (30 Nov 2026: Chad's Unit Key on Port A, Dual Button on Port B) ──
+
+def test_the_catalogue_knows_the_key_and_the_dual_button():
+    units = ap.catalogue()
+    assert {"m5-unit-key", "m5-unit-dual-button"} <= set(units)
+    assert {"m5-flashlight-u152", "m5-module-fan-v11", "m5-module-llm"} <= set(units)   # all five, Chad's list
+    assert units["m5-flashlight-u152"]["addable"]
+    assert not units["m5-module-fan-v11"]["addable"] and "i2c kind" in units["m5-module-fan-v11"]["why"]
+    assert not units["m5-module-llm"]["addable"] and units["m5-module-llm"]["attach"] == "stack"
+    key = units["m5-unit-key"]
+    assert [(p["kind"], p["wire"]) for p in key["parts"]] == [("button", "white"), ("pixel", "yellow")]
+    assert key["parts"][1]["provides"] == ["indicator"]    # a pixel is never a lamp
+
+
+def test_a_unit_on_a_port_becomes_its_parts_on_that_ports_pins():
+    key = ap.from_catalogue("m5-unit-key", "A", "key")
+    assert ap.robot_list(key) == {"key": "button pin=1", "key_light": "pixel din=2 count=1"}
+    duo = ap.from_catalogue("m5-unit-dual-button", "B", "buttons")
+    assert ap.robot_list(duo) == {"buttons_red": "button pin=9", "buttons_blue": "button pin=8"}
+    both = ap.clean_plan({"appendages": key + duo})
+    assert ap.check(both)["problems"] == [] and len(ap.robot_list(both)) == 4
+
+
+def test_port_c_and_strangers_are_refused_plainly():
+    with pytest.raises(ap.PlanError, match="LLM module"):
+        ap.from_catalogue("m5-unit-key", "C", "key")
+    with pytest.raises(ap.PlanError, match="no unit called"):
+        ap.from_catalogue("m5-unit-toaster", "A", "toast")
+    bad = [{"name": "k", "kind": "button", "on": True, "pins": {"pin": 17}, "opts": {}}]
+    assert "LLM module" in ap.check(ap.clean_plan({"appendages": bad}))["problems"][0]
+
+
+def test_the_flashlight_comes_from_the_catalogue_and_the_fan_and_module_say_why_not():
+    assert ap.robot_list(ap.from_catalogue("m5-flashlight-u152", "B", "light")) == {"light": "flashlight en=9"}
+    with pytest.raises(ap.PlanError, match="i2c kind"):
+        ap.from_catalogue("m5-module-fan-v11", "A", "fan")
+    with pytest.raises(ap.PlanError, match="SerenGanglion"):
+        ap.from_catalogue("m5-module-llm", "A", "llm")
+
+
+def test_three_grove_units_on_two_ports_is_caught_before_it_reaches_the_robot():
+    plan = ap.clean_plan({"appendages": ap.from_catalogue("m5-unit-key", "A", "key")
+                          + ap.from_catalogue("m5-unit-dual-button", "B", "buttons")
+                          + ap.from_catalogue("m5-flashlight-u152", "B", "light")})
+    assert any("9" in p for p in ap.check(plan)["problems"])     # the flashlight and the red button both want G9
+    with pytest.raises(ap.PlanError):
+        ap.robot_list(plan)

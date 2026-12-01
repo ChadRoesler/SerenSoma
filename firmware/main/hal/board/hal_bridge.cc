@@ -22,6 +22,7 @@
 #include <string_view>
 #include <vector>
 #include <hal/sd_assets.h>
+#include <hal/soma_config.h>
 
 static const char* _tag = "HAL_BRIDGE";
 
@@ -204,3 +205,16 @@ bool app_is_speaking()
 }
 
 }  // namespace hal_bridge
+
+/**
+ * The robot's own token, for the check-in (25 Nov 2026, docs/bodies.md step 2): Xiaozhi's ota.cc sends
+ * it as X-StackChan-Token, so a voice server with several bodies knows which one is checking in by
+ * what it holds, not by its address. Empty (no token saved or built in) sends nothing, as before.
+ * Declared in Xiaozhi's ota.cc, which is why it sits outside the namespace.
+ */
+const char* soma_body_token()
+{
+    return soma_config::control_token().c_str();
+}
+
+

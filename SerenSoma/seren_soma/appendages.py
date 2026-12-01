@@ -30,7 +30,15 @@ BASE_PINS: dict[int, str] = {
 }
 # What's left, and where to reach it: the same six the firmware's registry allows (hal_appendages.cpp).
 # G5 and G10 came off this list on 18 Nov 2026, when the body's schematic showed its infrared pair on them.
-FREE_PINS: dict[int, str] = {1: "Port A", 2: "Port A", 8: "Port B", 9: "Port B", 17: "Port C", 18: "Port C"}
+FREE_PINS: dict[int, str] = {1: "Port A", 2: "Port A", 8: "Port B", 9: "Port B"}
+# Port C (G17, G18) came off on 30 Nov 2026: it's the LLM module's serial link, and a Unit Key in it would
+# short that line to ground on a press. The firmware's registry refuses them too.
+BASE_PINS.update({17: "the LLM module's serial link (Port C)", 18: "the LLM module's serial link (Port C)"})
+
+# Which GPIO each wire of a port is, for a unit plugged into it. A Grove cable's signal wires are yellow
+# and white; M5's pin tables list them in that order (yellow first). Port B was measured on 18 Nov 2026
+# (yellow G9, white G8). Port A is from M5's CoreS3 table (yellow G2, white G1): a press shows which it is.
+PORT_WIRES: dict[str, dict[str, int]] = {"A": {"yellow": 2, "white": 1}, "B": {"yellow": 9, "white": 8}}
 
 # The kinds. "described": wired by a line of config, built from primitives the firmware carries.
 # "compiled": a driver with its own protocol, built in from the Firmware tab. "built": the firmware
@@ -53,11 +61,19 @@ KINDS: dict[str, dict] = {
         "actions": ["speed", "follow"],
         "test": "Ramps 0 to 100% and back; reports duty (and RPM if it has a tach).",
     },
-    "dual_button": {
-        "title": "Dual Button", "how": "described", "built": False,
-        "pins": {"a": "button A", "b": "button B"}, "required": ["a", "b"], "shareable": [],
-        "power": "negligible", "actions": ["bind"],
-        "test": "Live: every press, release and hold, timestamped, until you stop it.",
+    "button": {
+        "title": "Button (a switch to ground, M5's units: Key, Dual Button)", "how": "described", "built": True,
+        "pins": {"pin": "the button's wire"}, "required": ["pin"], "shareable": [],
+        "power": "negligible", "actions": [],
+        "test": "Press it: GET /api/appendages/events shows each press, release and hold, timestamped. "
+                "Debounced 30 ms; a press held 600 ms is a hold.",
+    },
+    "pixel": {
+        "title": "Pixel (SK6812, like the Unit Key's own light)", "how": "described", "built": True,
+        "pins": {"din": "the LED's data wire"}, "required": ["din"], "shareable": [],
+        "power": "about 60 mA a pixel at full white",
+        "actions": ["on", "off"],
+        "test": "On with a colour for a few seconds, then off by itself. Every on ends by itself.",
     },
     "switch": {
         "title": "Switch", "how": "described", "built": False,
@@ -81,7 +97,7 @@ DEFAULT_PLAN: list[dict] = [
     {"name": "light", "kind": "flashlight", "on": True, "pins": {"en": 9}, "opts": {}},
 ]
 # POST /appendages/<name> is an appendage's actions, so no appendage can carry a route's own name.
-RESERVED_NAMES = {"apply"}
+RESERVED_NAMES = {"apply", "catalogue"}
 
 NAME = re.compile(r"^[a-z][a-z0-9_]{0,23}$")
 OPT_VALUE = re.compile(r"^[A-Za-z0-9_.\-]{1,32}$")
@@ -204,6 +220,54 @@ def check(plan: list[dict]) -> dict:
     }
 
 
+CATALOGUE = Path(__file__).parent / "catalogue"
+
+
+def catalogue() -> dict[str, dict]:
+    """The units Soma knows by name: every catalogue file with `parts` (30 Nov 2026: the Key and the Dual
+    Button). A file is one physical unit; its parts are what the firmware drives, each on one wire."""
+    import yaml
+    out = {}
+    for f in sorted(CATALOGUE.glob("*.appendage.yaml")):
+        try:
+            d = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
+        except (OSError, yaml.YAMLError):
+            continue
+        parts = d.get("parts") if isinstance(d.get("parts"), list) else []
+        # Every unit is listed, so the list of what a robot can carry is whole (Chad, 30 Nov 2026: LLM module,
+        # fan, flashlight, Dual Button, Key). Only one with parts the firmware drives can be added; the rest say why.
+        out[f.name.removesuffix(".appendage.yaml")] = {
+            "title": d.get("title", f.name), "name": d.get("name", "unit"),
+            "attach": d.get("attach", "port"), "ports": d.get("ports", list(PORT_WIRES)) if parts else [],
+            "addable": bool(parts) and not d.get("needs"), "why": d.get("needs"),
+            "provides": d.get("provides", []),
+            "parts": [{"name": p["name"], "kind": p["kind"], "wire": p["wire"], "opts": p.get("opts", {}),
+                       "provides": p.get("provides", [])} for p in parts]}
+    return out
+
+
+def from_catalogue(unit: str, port: str, name: str) -> list[dict]:
+    """A unit on a port as plan entries, each part's wire turned into that port's GPIO, ticked."""
+    units = catalogue()
+    if unit not in units:
+        raise PlanError(f"there's no unit called {unit!r} in the catalogue: {', '.join(units) or 'none'}")
+    u = units[unit]
+    if not u["addable"]:
+        raise PlanError(f"a {u['title']} can't be added to the list: {u['why'] or 'it has no parts the firmware drives'}")
+    if port not in PORT_WIRES:
+        raise PlanError(f"port is one of {', '.join(PORT_WIRES)}: C is the LLM module's serial link")
+    if port not in u["ports"]:
+        raise PlanError(f"a {u['title']} doesn't go on Port {port} (it takes {', '.join(u['ports'])})")
+    name = name or u["name"]
+    entries = []
+    for part in u["parts"]:
+        role = next(iter(KINDS[part["kind"]]["pins"]))
+        entries.append(clean_one({"name": part["name"].replace("{name}", name), "kind": part["kind"], "on": True,
+                                  "pins": {role: PORT_WIRES[port][part["wire"]]},
+                                  "opts": {k: str(v) for k, v in part["opts"].items()}}))
+    return entries
+
+
 class Appendages:
     def __init__(self, link, state: Path):
         self.link = link
@@ -231,7 +295,7 @@ class Appendages:
 
     def answer(self, plan: list[dict], robot: dict) -> dict:
         return {"plan": plan, "check": check(plan), "kinds": KINDS, "free_pins": {str(k): v for k, v in FREE_PINS.items()},
-                "robot": robot}
+                "robot": robot, "catalogue": catalogue(), "ports": PORT_WIRES}
 
     async def get(self, request):
         self.link.authorized(request)
@@ -251,6 +315,33 @@ class Appendages:
         tmp = self.file.with_suffix(".tmp")
         tmp.write_text(json.dumps({"appendages": plan}, indent=1), encoding="utf-8")
         tmp.replace(self.file)
+        return web.json_response(self.answer(plan, await self.robot()))
+
+    def _save(self, plan: list[dict]) -> None:
+        self.file.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.file.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"appendages": plan}, indent=1), encoding="utf-8")
+        tmp.replace(self.file)
+
+    async def add_unit(self, request):
+        """POST /appendages/catalogue {"unit", "port", "name"?}: a catalogue unit plugged into a port, added to
+        the plan ticked, each part on its wire's pin. Parts already in the plan by the same name are replaced.
+        Nothing goes to the robot until Send."""
+        self.link.authorized(request)
+        try:
+            body = await request.json()
+            entries = from_catalogue(str(body.get("unit", "")), str(body.get("port", "")), str(body.get("name") or ""))
+        except PlanError as e:
+            raise web.HTTPBadRequest(text=str(e))
+        except (ValueError, AttributeError):
+            raise web.HTTPBadRequest(text='expected {"unit", "port", "name"?}')
+        names = {e["name"] for e in entries}
+        plan = [a for a in self.load() if a["name"] not in names] + entries
+        try:
+            plan = clean_plan({"appendages": plan})
+        except PlanError as e:
+            raise web.HTTPBadRequest(text=str(e))
+        self._save(plan)
         return web.json_response(self.answer(plan, await self.robot()))
 
     async def _to_robot(self, path: str, body: dict):
@@ -308,4 +399,5 @@ class Appendages:
         app.router.add_get("/appendages", self.get)
         app.router.add_put("/appendages", self.put)
         app.router.add_post("/appendages/apply", self.apply)
+        app.router.add_post("/appendages/catalogue", self.add_unit)
         app.router.add_post("/appendages/{name}", self.act)

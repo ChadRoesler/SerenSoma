@@ -6,8 +6,12 @@
 #include <cJSON.h>
 #include <driver/gpio.h>
 #include <driver/ledc.h>
+#include <esp_heap_caps.h>
 #include <esp_log.h>
 #include <esp_timer.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#include <led_strip.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -22,10 +26,21 @@ constexpr const char* kTag = "APPENDAGES";
 constexpr size_t kMaxAppendages = 8;
 constexpr size_t kMaxName       = 24;
 
-// The pins nothing in the body uses (docs/appendages.md, the audit and the schematics, 18 Nov 2026).
-// G17 and G18 are Port C, which the LLM module takes when it is in the stack; nothing here can
-// know that, so the list says what the body leaves free and no more.
-constexpr int kFreePins[] = {1, 2, 8, 9, 17, 18};
+// The pins nothing in the body uses (docs/appendages.md, the audit and the schematics, 18 Nov 2026):
+// Port A (G1, G2) and Port B (G8, G9). G17 and G18 (Port C) came off on 30 Nov 2026: they are the
+// LLM module's serial link, and a Unit Key plugged in there would short that line to ground on a press.
+constexpr int kFreePins[] = {1, 2, 8, 9};
+constexpr const char* kFreePinWords = "the body leaves 1, 2 (Port A) and 8, 9 (Port B)";
+
+// A button is read every 10 ms; a change has to hold 30 ms to count, and a press held 600 ms is a hold.
+constexpr int kButtonPollMs = 10;
+constexpr int kDebounceMs   = 30;
+constexpr int kHoldMs       = 600;
+constexpr size_t kMaxEvents = 32;   // the newest presses, releases and holds, for Soma to read after a seq
+
+// A pixel (an SK6812, like the Unit Key's) is a small light that means something, not a lamp:
+// at most 8 on one line, and every "on" ends by itself like the flashlight's.
+constexpr int kMaxPixels = 8;
 
 // A flashlight needs a PWM timer of its own, because two lights at different levels run at
 // different rates. Nothing else in this firmware uses LEDC, so two is a choice, not a limit hit.
@@ -144,13 +159,38 @@ struct Appendage_t {
     int level                = 0;  // the level it runs at, after the night ceiling
     Drive_t drive;
     bool raw       = false;  // a "chop" in hand, not a level
-    int64_t off_at = 0;      // esp_timer time, microseconds
+    int64_t off_at = 0;      // esp_timer time, microseconds; a pixel's too
+
+    // button: active low with the pull-up on unless the line says otherwise (M5's units are)
+    bool active_low     = true;
+    bool pressed        = false;  // debounced
+    bool raw_level      = false;  // what the pin read last
+    int64_t raw_since   = 0;      // microseconds the raw read has held
+    int64_t pressed_at  = 0;
+    bool hold_sent      = false;
+    uint32_t presses    = 0;
+    int64_t last_change = 0;
+
+    // pixel
+    led_strip_handle_t strip = nullptr;
+    int count                = 1;
+    int r = 0, g = 0, b = 0;
+};
+
+struct Event_t {
+    uint32_t seq;
+    int64_t ms;   // the robot's clock, milliseconds since boot
+    std::string name;
+    const char* what;   // "press", "release", "hold"
+    int held_ms;  // on a release or a hold: how long it had been down
 };
 
 // Filled once in start(), never resized after: the timers hold indexes into it.
 std::vector<Appendage_t> _all;
 std::mutex _lock;  // the server's task and the timer task both come here
 int _light_cap = 100;
+std::vector<Event_t> _events;   // a ring of the newest kMaxEvents
+uint32_t _next_seq = 1;
 
 std::string trim(const std::string& s)
 {
@@ -221,35 +261,166 @@ Appendage_t read_line(const std::string& line)
         return a;
     }
     a.kind = words[0];
-    if (a.kind != "flashlight") {
-        refuse(a, "this build has no kind \"" + a.kind + "\"; it has: flashlight");
+    // The kinds this build has, and the one pin key each takes: "name: kind <key>=<pin> [extras]".
+    const char* pin_key = a.kind == "flashlight" ? "en" : a.kind == "button" ? "pin" : a.kind == "pixel" ? "din" : nullptr;
+    if (pin_key == nullptr) {
+        refuse(a, "this build has no kind \"" + a.kind + "\"; it has: flashlight, button, pixel");
         return a;
     }
 
-    int en = -1;
+    int pin = -1;
     for (size_t i = 1; i < words.size(); i++) {
         const size_t eq         = words[i].find('=');
         const std::string key   = words[i].substr(0, eq);
         const std::string value = eq == std::string::npos ? "" : words[i].substr(eq + 1);
-        if (key == "en") {
-            if (!whole_number(value, en)) {
-                refuse(a, "en= wants a pin number");
+        if (key == pin_key) {
+            if (!whole_number(value, pin)) {
+                refuse(a, std::string(pin_key) + "= wants a pin number");
             }
         } else if (key == "side") {
             a.side = value;
+        } else if (a.kind == "button" && key == "active") {
+            if (value != "low" && value != "high") {
+                refuse(a, "active= is low (pressed pulls it to ground, M5's units) or high");
+            }
+            a.active_low = value != "high";
+        } else if (a.kind == "pixel" && key == "count") {
+            if (!whole_number(value, a.count) || a.count < 1 || a.count > kMaxPixels) {
+                refuse(a, "count= is how many pixels on the line, 1 to 8");
+            }
         } else {
-            refuse(a, "a flashlight takes en= and side=, not \"" + key + "\" (the mod's flash= is not built yet)");
+            refuse(a, "a " + a.kind + " takes " + pin_key + "=" +
+                          (a.kind == "button" ? ", active= and side=" : a.kind == "pixel" ? ", count= and side=" : " and side=") +
+                          ", not \"" + key + "\"");
         }
     }
-    if (en < 0) {
-        refuse(a, "a flashlight needs en=, the pin on its yellow wire");
+    if (pin < 0) {
+        refuse(a, "a " + a.kind + " needs " + pin_key + "=, the pin it's on");
     } else {
-        a.pins.push_back(en);
-        if (!is_free_pin(en)) {
-            refuse(a, "pin " + std::to_string(en) + " is not free: the body leaves 1, 2, 8, 9, 17 and 18");
+        a.pins.push_back(pin);
+        if (!is_free_pin(pin)) {
+            refuse(a, "pin " + std::to_string(pin) + " is not free: " + kFreePinWords);
         }
     }
     return a;
+}
+
+// ── buttons ──────────────────────────────────────────────────────────────────────────────────────────
+
+void add_event(const Appendage_t& a, const char* what, int held_ms)
+{
+    Event_t e{_next_seq++, esp_timer_get_time() / 1000, a.name, what, held_ms};
+    if (_events.size() >= kMaxEvents) {
+        _events.erase(_events.begin());
+    }
+    _events.push_back(e);
+}
+
+bool button_setup(Appendage_t& a)
+{
+    gpio_config_t io = {};
+    io.pin_bit_mask  = 1ULL << a.pins[0];
+    io.mode          = GPIO_MODE_INPUT;
+    io.pull_up_en    = a.active_low ? GPIO_PULLUP_ENABLE : GPIO_PULLUP_DISABLE;
+    io.pull_down_en  = a.active_low ? GPIO_PULLDOWN_DISABLE : GPIO_PULLDOWN_ENABLE;
+    io.intr_type     = GPIO_INTR_DISABLE;
+    if (gpio_config(&io) != ESP_OK) {
+        return false;
+    }
+    a.raw_level = false;
+    a.raw_since = esp_timer_get_time();
+    return true;
+}
+
+// One task reads every button, so a press never waits on a request and a request never waits on a press.
+void button_task(void*)
+{
+    while (true) {
+        vTaskDelay(pdMS_TO_TICKS(kButtonPollMs));
+        std::lock_guard<std::mutex> guard(_lock);
+        const int64_t now = esp_timer_get_time();
+        for (Appendage_t& a : _all) {
+            if (!a.ok || a.kind != "button") {
+                continue;
+            }
+            const bool down = (gpio_get_level(static_cast<gpio_num_t>(a.pins[0])) == 0) == a.active_low;
+            if (down != a.raw_level) {
+                a.raw_level = down;
+                a.raw_since = now;
+            }
+            if (down != a.pressed && now - a.raw_since >= kDebounceMs * 1000) {
+                a.pressed     = down;
+                a.last_change = now;
+                if (down) {
+                    a.pressed_at = now;
+                    a.hold_sent  = false;
+                    a.presses++;
+                    add_event(a, "press", 0);
+                } else {
+                    add_event(a, "release", static_cast<int>((now - a.pressed_at) / 1000));
+                }
+            }
+            if (a.pressed && !a.hold_sent && now - a.pressed_at >= kHoldMs * 1000) {
+                a.hold_sent = true;
+                add_event(a, "hold", static_cast<int>((now - a.pressed_at) / 1000));
+            }
+        }
+    }
+}
+
+// ── pixels ───────────────────────────────────────────────────────────────────────────────────────────
+
+void pixel_show(Appendage_t& a, int r, int g, int b)
+{
+    for (int i = 0; i < a.count; i++) {
+        led_strip_set_pixel(a.strip, i, r, g, b);
+    }
+    led_strip_refresh(a.strip);
+    a.r = r, a.g = g, a.b = b;
+    a.on = r || g || b;
+}
+
+void on_pixel_timer(void* arg)
+{
+    std::lock_guard<std::mutex> guard(_lock);
+    Appendage_t& a = _all[reinterpret_cast<size_t>(arg)];
+    if (a.strip != nullptr) {
+        pixel_show(a, 0, 0, 0);
+    }
+}
+
+bool pixel_setup(Appendage_t& a, size_t index)
+{
+    led_strip_config_t strip     = {};
+    strip.strip_gpio_num         = a.pins[0];
+    strip.max_leds               = static_cast<uint32_t>(a.count);
+    strip.led_model              = LED_MODEL_SK6812;
+    strip.color_component_format = LED_STRIP_COLOR_COMPONENT_FMT_GRB;
+    led_strip_rmt_config_t rmt   = {};
+    rmt.clk_src                  = RMT_CLK_SRC_DEFAULT;
+    rmt.resolution_hz            = 10 * 1000 * 1000;
+    if (led_strip_new_rmt_device(&strip, &rmt, &a.strip) != ESP_OK) {
+        a.strip = nullptr;
+        return false;
+    }
+    esp_timer_create_args_t args = {};
+    args.callback                = on_pixel_timer;
+    args.arg                     = reinterpret_cast<void*>(index);
+    args.name                    = "pixel";
+    if (esp_timer_create(&args, &a.timer) != ESP_OK) {
+        return false;
+    }
+    pixel_show(a, 0, 0, 0);   // everything starts off
+    return true;
+}
+
+const char* pixel_act(Appendage_t& a, const std::string& action, const cJSON* body, std::string& error);
+const char* button_act(Appendage_t& a, const std::string& action, std::string& error)
+{
+    (void)a;
+    (void)action;
+    error = "a button is read, not driven: GET /api/appendages/events for its presses";
+    return "400 Bad Request";
 }
 
 void light_low(Appendage_t& a)
@@ -355,7 +526,25 @@ int number_in(const cJSON* body, const char* key, int fallback)
 void add_state(cJSON* into, const Appendage_t& a)
 {
     cJSON* state = cJSON_AddObjectToObject(into, "state");
+    if (a.kind == "button") {
+        cJSON_AddBoolToObject(state, "pressed", a.pressed);
+        cJSON_AddNumberToObject(state, "presses", a.presses);
+        if (a.last_change > 0) {
+            cJSON_AddNumberToObject(state, "lastChangeMs", static_cast<double>(a.last_change / 1000));
+        }
+        return;
+    }
     cJSON_AddBoolToObject(state, "on", a.on);
+    if (a.kind == "pixel") {
+        if (a.on) {
+            char hex[8];
+            snprintf(hex, sizeof(hex), "%02x%02x%02x", a.r & 0xff, a.g & 0xff, a.b & 0xff);
+            cJSON_AddStringToObject(state, "colour", hex);
+            const int64_t left = a.off_at - esp_timer_get_time();
+            cJSON_AddNumberToObject(state, "msLeft", static_cast<double>(left > 0 ? left / 1000 : 0));
+        }
+        return;
+    }
     if (!a.on) {
         return;
     }
@@ -436,6 +625,59 @@ const char* light_act(Appendage_t& a, const std::string& action, const cJSON* bo
     return "400 Bad Request";
 }
 
+// A pixel: {"action": "on", "r", "g", "b", "ms"} or {"action": "off"}. Colours 0 to 255; every on ends by itself.
+const char* pixel_act(Appendage_t& a, const std::string& action, const cJSON* body, std::string& error)
+{
+    if (action == "off") {
+        esp_timer_stop(a.timer);
+        pixel_show(a, 0, 0, 0);
+        return nullptr;
+    }
+    if (action != "on") {
+        error = "a pixel knows: on (r, g, b, ms), off";
+        return "400 Bad Request";
+    }
+    const int r = number_in(body, "r", 0), g = number_in(body, "g", 0), b = number_in(body, "b", 0);
+    const int ms = number_in(body, "ms", kDefaultMs);
+    if (r < 0 || r > 255 || g < 0 || g > 255 || b < 0 || b > 255) {
+        error = "r, g and b are 0 to 255";
+        return "400 Bad Request";
+    }
+    if (ms < 50 || ms > kMaxMs) {
+        error = "ms is how long it stays on: 50 to 600000, or leave it out for 5000";
+        return "400 Bad Request";
+    }
+    esp_timer_stop(a.timer);
+    pixel_show(a, r, g, b);
+    if (a.on) {
+        esp_timer_start_once(a.timer, static_cast<uint64_t>(ms) * 1000);
+        a.off_at = esp_timer_get_time() + static_cast<int64_t>(ms) * 1000;
+    }
+    return nullptr;
+}
+
+const char* act_on(Appendage_t& a, const std::string& action, const cJSON* body, std::string& error)
+{
+    if (a.kind == "button") {
+        return button_act(a, action, error);
+    }
+    if (a.kind == "pixel") {
+        return pixel_act(a, action, body, error);
+    }
+    return light_act(a, action, body, error);
+}
+
+std::vector<const char*> actions_of(const Appendage_t& a)
+{
+    if (a.kind == "button") {
+        return {};
+    }
+    if (a.kind == "pixel") {
+        return {"on", "off"};
+    }
+    return {"on", "off", "level", "chop"};
+}
+
 }  // namespace
 
 void appendages::start()
@@ -490,11 +732,27 @@ void appendages::start()
                     refuse(a, "its pin would not set up");
                 }
             }
+        } else if (a.ok && a.kind == "button" && !button_setup(a)) {
+            refuse(a, "its pin would not set up as an input");
+        } else if (a.ok && a.kind == "pixel" && !pixel_setup(a, i)) {
+            refuse(a, "its pin would not take an RMT channel for the pixel");
         }
         if (a.ok) {
             ESP_LOGI(kTag, "%s: %s, ready", a.name.c_str(), a.kind.c_str());
         } else {
             ESP_LOGW(kTag, "%s: refused: %s", a.name.c_str(), a.error.c_str());
+        }
+    }
+
+    // The buttons' reader: its stack in PSRAM, because internal RAM is what the camera needs.
+    const bool any_button =
+        std::any_of(_all.begin(), _all.end(), [](const Appendage_t& a) { return a.ok && a.kind == "button"; });
+    if (any_button && xTaskCreatePinnedToCoreWithCaps(button_task, "buttons", 3072, nullptr, 2, nullptr, 1,
+                                                      MALLOC_CAP_SPIRAM) != pdPASS) {
+        for (Appendage_t& a : _all) {
+            if (a.ok && a.kind == "button") {
+                refuse(a, "the task that reads buttons would not start");
+            }
         }
     }
 }
@@ -508,8 +766,8 @@ cJSON* appendages::list()
         cJSON_AddStringToObject(one, "name", a.name.c_str());
         cJSON_AddStringToObject(one, "kind", a.kind.c_str());
         cJSON* pins = cJSON_AddObjectToObject(one, "pins");
-        if (a.kind == "flashlight" && !a.pins.empty()) {
-            cJSON_AddNumberToObject(pins, "en", a.pins[0]);
+        if (!a.pins.empty()) {
+            cJSON_AddNumberToObject(pins, a.kind == "button" ? "pin" : a.kind == "pixel" ? "din" : "en", a.pins[0]);
         }
         if (!a.side.empty()) {
             cJSON_AddStringToObject(one, "side", a.side.c_str());
@@ -517,11 +775,9 @@ cJSON* appendages::list()
         cJSON_AddBoolToObject(one, "ok", a.ok);
         if (a.ok) {
             add_state(one, a);
-            if (a.kind == "flashlight") {
-                cJSON* actions = cJSON_AddArrayToObject(one, "actions");
-                for (const char* name : {"on", "off", "level", "chop"}) {
-                    cJSON_AddItemToArray(actions, cJSON_CreateString(name));
-                }
+            cJSON* actions = cJSON_AddArrayToObject(one, "actions");
+            for (const char* name : actions_of(a)) {
+                cJSON_AddItemToArray(actions, cJSON_CreateString(name));
             }
         } else {
             cJSON_AddStringToObject(one, "error", a.error.c_str());
@@ -547,7 +803,7 @@ const char* appendages::act(const std::string& name, const cJSON* body, cJSON* a
             error = "expected {\"action\": \"...\"}";
             return "400 Bad Request";
         }
-        const char* status = light_act(a, action->valuestring, body, error);
+        const char* status = act_on(a, action->valuestring, body, error);
         if (status == nullptr) {
             cJSON_AddStringToObject(answer, "name", a.name.c_str());
             add_state(answer, a);
@@ -556,6 +812,30 @@ const char* appendages::act(const std::string& name, const cJSON* body, cJSON* a
     }
     error = "no appendage is called \"" + name + "\"";
     return "404 Not Found";
+}
+
+cJSON* appendages::events(uint32_t after)
+{
+    std::lock_guard<std::mutex> guard(_lock);
+    cJSON* root   = cJSON_CreateObject();
+    cJSON* events = cJSON_AddArrayToObject(root, "events");
+    for (const Event_t& e : _events) {
+        if (e.seq <= after) {
+            continue;
+        }
+        cJSON* one = cJSON_CreateObject();
+        cJSON_AddNumberToObject(one, "seq", e.seq);
+        cJSON_AddNumberToObject(one, "ms", static_cast<double>(e.ms));
+        cJSON_AddStringToObject(one, "name", e.name.c_str());
+        cJSON_AddStringToObject(one, "event", e.what);
+        if (e.held_ms > 0) {
+            cJSON_AddNumberToObject(one, "heldMs", e.held_ms);
+        }
+        cJSON_AddItemToArray(events, one);
+    }
+    cJSON_AddNumberToObject(root, "last", _next_seq - 1);
+    cJSON_AddNumberToObject(root, "nowMs", static_cast<double>(esp_timer_get_time() / 1000));
+    return root;
 }
 
 void appendages::set_light_cap(int level)

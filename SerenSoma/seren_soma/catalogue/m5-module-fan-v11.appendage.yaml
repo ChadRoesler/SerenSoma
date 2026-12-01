@@ -11,6 +11,10 @@ title: M5 Module Fan v1.1 (M013-V11)
 by: Chad and Wren
 kind: i2c
 provides: [airflow]
+attach: stack                   # a module in the stack, on the internal bus: no port, no pins
+# Not addable yet (30 Nov 2026): the firmware has no i2c kind, so only Soma's bench card drives it, with no
+# timer and no night ceiling. The catalogue lists it and says so.
+needs: "the firmware's i2c kind (step 4b); until then the Fan (bench) card drives it"
 
 i2c:
   addr: 0x18                    # on the internal bus, through the M-Bus: no pins

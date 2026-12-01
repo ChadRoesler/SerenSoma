@@ -23,6 +23,8 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0"]
+# Setting up a new robot over USB (seren_soma/usb.py): read the chip, build its settings, flash it.
+usb = ["esptool>=5.0", "pyserial>=3.5", "esp-idf-nvs-partition-gen>=0.4"]
 
 [project.scripts]
 seren-soma = "seren_soma.__main__:main"

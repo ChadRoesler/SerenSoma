@@ -27,6 +27,8 @@ import numpy as np
 from aiohttp import ClientError, ClientSession, ClientTimeout, FormData, WSMsgType, web
 
 from .appendages import Appendages
+from .bodies import Bodies
+from .usb_routes import UsbSetup
 from .bench import Bench
 from .relay import LodestarLoop
 from .timing import VoiceClock
@@ -404,7 +406,10 @@ class Link:
         self.feed_seq = 0
         self.hand = {"down": False}  # the head touch the hand hasn't lifted from yet, on the robot's clock
         self.night_now = None       # what was last sent: True, False, or None before the first look
-        self.firmware_armed = None  # {"version", "file"}: offered on the next check-in, once
+        self.firmware_armed = None  # {"version", "file"}: offered on the driven robot's next check-in, once
+        # The same for every other body, by its name (30 Nov 2026, Chad: "if i have both up who gets what?"):
+        # offered at that body's own check-in, known by its token.
+        self.firmware_armed_bodies: dict[str, dict] = {}
         self.clock = VoiceClock()   # how long each leg of a turn took (timing.py); no words in it
         self.heard_recent = []      # what was heard since this server started, for GET /heard
         self.heard_event = asyncio.Event()  # set, and replaced, each time something is heard
@@ -873,14 +878,33 @@ class Link:
         except Exception:  # noqa: BLE001
             return None
 
+    async def _body_firmware(self, b: dict) -> str | None:
+        if not b.get("url"):
+            return None
+        try:
+            async with self.http.get(f"{b['url']}/api/status", headers={"X-StackChan-Token": self.bodies.token_of(b)},
+                                     timeout=ClientTimeout(total=3)) as r:
+                return (await r.json(content_type=None)).get("firmware") if r.status == 200 else None
+        except Exception:  # noqa: BLE001
+            return None
+
     async def firmware_get(self, request):
-        """GET /firmware: what the robot runs, what's staged here, what's armed."""
+        """GET /firmware: what each robot runs, what's staged here, what's armed and for which body."""
         from . import firmware as fw
         self.authorized(request)
+        rows = self.bodies.load() if getattr(self, "bodies", None) is not None else []
+        versions = await asyncio.gather(*(self._body_firmware(b) for b in rows))
+        driven = next((b["name"] for b in rows if b["driven"]), None)
+        armed = dict(self.firmware_armed_bodies)
+        if self.firmware_armed:
+            armed[driven or ""] = self.firmware_armed
         return web.json_response({
             "robot": await self._robot_firmware(),
             "staged": [vars(s) for s in fw.staged(self._fw_state())],
             "armed": self.firmware_armed,
+            "armed_for": armed,
+            "bodies": [{"name": b["name"], "driven": b["driven"], "firmware": v, "online": v is not None}
+                       for b, v in zip(rows, versions)],
             "repo": getattr(self.args, "firmware_repo", ""),
         })
 
@@ -982,6 +1006,29 @@ class Link:
             raise web.HTTPBadRequest(text=str(e))
         if entry is None:
             raise web.HTTPNotFound(text="that version isn't staged here; fetch or upload it first")
+        target = None
+        if body.get("body") and getattr(self, "bodies", None) is not None:
+            rows = self.bodies.load()
+            target = next((b for b in rows if b["name"] == body["body"]), None)
+            if target is None:
+                raise web.HTTPNotFound(text=f"no body called {body['body']}")
+            if target["driven"]:
+                target = None            # the driven robot: the usual slot, below
+        if target is not None:
+            if not target["url"]:
+                raise web.HTTPConflict(text=f"{target['name']} hasn't checked in yet, so there's nothing to reboot")
+            self.firmware_armed_bodies[target["name"]] = {"version": entry.version, "file": entry.file}
+            rebooting = False
+            if body.get("reboot", True):
+                try:
+                    async with self.http.post(f"{target['url']}/api/reboot", json={}, timeout=ClientTimeout(total=6),
+                                              headers={"X-StackChan-Token": self.bodies.token_of(target)}) as r:
+                        rebooting = r.status == 200
+                except Exception as e:  # noqa: BLE001
+                    log.warning("couldn't reboot %s for the firmware: %s", target["name"], e)
+            log.info("firmware %s armed for %s%s", entry.version, target["name"], ", rebooting it" if rebooting else "")
+            return web.json_response({"ok": True, "armed": self.firmware_armed_bodies[target["name"]],
+                                      "body": target["name"], "rebooting": rebooting})
         self.firmware_armed = {"version": entry.version, "file": entry.file}
         rebooting = False
         if body.get("reboot", True):
@@ -997,6 +1044,7 @@ class Link:
     async def firmware_disarm(self, request):
         self.authorized(request)
         self.firmware_armed = None
+        self.firmware_armed_bodies.clear()
         return web.json_response({"ok": True, "armed": None})
 
     async def firmware_remove(self, request):
@@ -1005,8 +1053,9 @@ class Link:
         from . import firmware as fw
         self.authorized(request)
         version = request.match_info["version"]
-        if self.firmware_armed and self.firmware_armed["version"] == version.removeprefix("fw-v"):
-            raise web.HTTPConflict(text=f"{version} is armed for the robot's next check-in; disarm it first")
+        armed = [self.firmware_armed] + list(self.firmware_armed_bodies.values())
+        if any(a and a["version"] == version.removeprefix("fw-v") for a in armed):
+            raise web.HTTPConflict(text=f"{version} is armed for a robot's next check-in; disarm it first")
         try:
             entry = fw.unstage(self._fw_state(), version)
         except fw.FirmwareError as e:
@@ -1017,7 +1066,13 @@ class Link:
     async def firmware_image(self, request):
         """GET /firmware/image/<file>: the image itself, to the robot only (like the check-in)."""
         from . import firmware as fw
-        if self.args.device_from and request.remote not in self.args.device_from:
+        # A listed body's robot, from the address it last checked in from with its own token. The driven robot keeps
+        # its own rule (device_from, which Soma updates when it follows it): a device_from set on purpose still holds.
+        body_hosts = set()
+        if getattr(self, "bodies", None) is not None:
+            body_hosts = {(b["url"] or "").split("//")[-1].split(":")[0]
+                          for b in self.bodies.load() if not b["driven"] and b["seen"] is not None and b["url"]}
+        if self.args.device_from and request.remote not in self.args.device_from and request.remote not in body_hosts:
             log.warning("firmware download from %s refused: only %s get it", request.remote,
                         ", ".join(sorted(self.args.device_from)))
             raise web.HTTPForbidden(text="not this body's robot")
@@ -1055,8 +1110,27 @@ class Link:
 
     async def ota(self, request):
         """The check-in. No mqtt, no activation, no firmware: the websocket is all it gets, and only
-        the robot gets it. Anyone else asking is told no and logged."""
-        if self.args.device_from and request.remote not in self.args.device_from:
+        the robot gets it. Anyone else asking is told no and logged.
+
+        A robot that sends a body's own token (X-StackChan-Token, firmware of 25 Nov 2026 on) is known by
+        it (docs/bodies.md, step 2). A listed body that isn't the driven one is written down and answered
+        with the time only: no voice channel, because this server holds one device and a second would
+        knock the first off. The driven robot sending its token is let in from any address."""
+        bodies = getattr(self, "bodies", None)
+        known = bodies.check_in(request) if bodies is not None else None
+        if known is not None and known["driven"] and known.get("moved"):
+            log.info("the robot (%s) checked in from %s with its token: following it there", known["name"], request.remote)
+        if known is not None and not known["driven"]:
+            log.info("body %s checked in from %s (%s); listed, no voice channel yet", known["name"],
+                     request.remote, known.get("mac") or "no MAC")
+            answer = {"server_time": {"timestamp": int(time.time() * 1000), "timezone_offset": -time.timezone // 60}}
+            offer = self.firmware_armed_bodies.pop(known["name"], None)    # its own, offered once
+            if offer is not None:
+                answer["firmware"] = {"version": offer["version"], "force": 1,
+                                      "url": f"http://{self.args.advertise}:{self.args.port}/firmware/image/{offer['file']}"}
+                log.info("offered firmware %s to %s on its check-in", offer["version"], known["name"])
+            return web.json_response(answer)
+        if known is None and self.args.device_from and request.remote not in self.args.device_from:
             log.warning("check-in from %s refused: only %s get the voice channel", request.remote,
                         ", ".join(sorted(self.args.device_from)))
             raise web.HTTPForbidden(text="not this body's robot")
@@ -1221,7 +1295,26 @@ class Link:
                     self.night_now = night
             except Exception:
                 pass
+            await self._night_to_bodies(body)
             await asyncio.sleep(60)
+
+    async def _night_to_bodies(self, body: dict) -> None:
+        """Night is the house's (docs/bodies.md), so every other body that has checked in gets the same caps,
+        each asked with its own token (Psycheion, 30 Nov 2026: until now only the driven robot dimmed). One that
+        doesn't answer is skipped until the next minute's pass; one that wakes at 3 a.m. is dim within a minute."""
+        bodies = getattr(self, "bodies", None)
+        if bodies is None:
+            return
+        others = [b for b in bodies.load() if not b["driven"] and b["url"] and b["seen"] is not None]
+
+        async def one(b):
+            try:
+                async with self.http.post(f"{b['url']}/api/settings", json=body, timeout=ClientTimeout(total=4),
+                                          headers={"X-StackChan-Token": bodies.token_of(b)}) as r:
+                    await r.read()
+            except Exception:  # noqa: BLE001
+                pass
+        await asyncio.gather(*(one(b) for b in others))
 
     async def settings_get(self, request):
         self.authorized(request)
@@ -1305,10 +1398,13 @@ class Link:
     async def watch_touch(self):
         """Read the head sensor's raw feed and log what the hand is doing, so I can feel it:
         each touch, and a summary of each session once the hand has gone away (touch_read.py)."""
-        base = f"http://{self.args.device}:8080/api"
         headers = self.robot_headers()
         reader = TouchReader()
         since = 0
+        # Buttons ride the same pass (Psycheion, 30 Nov 2026): one wake of the robot's radio a second, not two
+        # on two clocks. The robot keeps its newest 32 in a ring, so a missed second loses nothing.
+        btn_after = None    # the last button event seen; None until the first read, which skips the backlog
+        btn_off = False     # this firmware has no /api/appendages/events: don't ask again until it reboots
         spots = None        # the names of the face's touch spots, read again after a reboot and every 30 s
         spots_at = 0.0
         recent = []         # the last few head touches, to tell scritching from what each bit looks like
@@ -1323,6 +1419,9 @@ class Link:
 
         while True:
             await asyncio.sleep(1.0)
+            # Every pass, not once: when the driven robot checks in from a new address, Soma follows it (bodies.py).
+            base = f"http://{self.args.device}:8080/api"
+            buttons = []
             try:
                 if uptime is None or time.monotonic() - read_at > 5:
                     async with self.http.get(f"{base}/status", headers=headers, timeout=ClientTimeout(total=4)) as r:
@@ -1334,6 +1433,7 @@ class Link:
                         since = 0
                         spots = None
                         recent = []
+                        btn_after, btn_off = 0, False   # a new boot's events are all new, and it may have the route now
                     uptime, read_at = now_up, time.monotonic()
                 if spots is None or time.monotonic() - spots_at > 30:
                     async with self.http.get(f"{base}/touch-spots", headers=headers, timeout=ClientTimeout(total=4)) as r:
@@ -1344,8 +1444,26 @@ class Link:
                 async with self.http.get(f"{base}/touch-raw?since={since}", headers=headers,
                                          timeout=ClientTimeout(total=4)) as r:
                     text = await r.text() if r.status == 200 else ""
+                if not btn_off:
+                    async with self.http.get(f"{base}/appendages/events?after={btn_after or 0}", headers=headers,
+                                             timeout=ClientTimeout(total=4)) as r:
+                        if r.status == 404:
+                            btn_off = True
+                        elif r.status == 200:
+                            got = await r.json(content_type=None)
+                            if btn_after is not None:
+                                buttons = got.get("events", [])
+                            btn_after = got.get("last", btn_after or 0)
             except Exception:
                 continue
+            for b in buttons:
+                # {"kind": "button", "name": "key", "edge": "press"}: Psycheion reads the feed and sees a button
+                # the way it sees a touch. held_ms on a release or a hold. Buttons make no face here.
+                e = {"kind": "button", "name": b.get("name", ""), "edge": b.get("event", ""), "t_ms": b.get("ms", 0),
+                     "ms": b.get("heldMs", 0)}
+                write(e)
+                self.feed_seq += 1
+                self.feed.append({"seq": self.feed_seq, "t": time.time(), **e, "showed": None})
             rows = [tuple(int(x) for x in line.split()) for line in text.splitlines() if len(line.split()) == 5]
             if rows:
                 since = rows[-1][0]
@@ -1451,6 +1569,11 @@ def make_app(link: "Link", viewer_html: str = "") -> web.Application:
     app.router.add_get("/api/voice-timing", link.voice_timing)
     Bench(link, STATE).add_routes(app)
     Appendages(link, STATE).add_routes(app)
+    link.bodies = Bodies(link, STATE)
+    link.bodies.adopt()    # the driven robot where it last checked in, not where the config last said
+    link.bodies.add_routes(app)
+    link.usb = UsbSetup(link, getattr(link.args, "state", STATE))
+    link.usb.add_routes(app)
     if viewer_html:
         async def viewer(request):
             return web.Response(text=viewer_html, content_type="text/html",

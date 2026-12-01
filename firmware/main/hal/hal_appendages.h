@@ -15,8 +15,20 @@
  *
  * First kind, 19 Nov 2026: "flashlight", a stock M5 Unit FlashLight in torch mode, dimmed by
  * chopping its enable line.
+ *
+ * 30 Nov 2026, Chad's Unit Key (Port A) and Unit Dual Button (Port B):
+ *   "button": pin=N [active=low|high]. Debounced; press, release and hold events, read after a seq
+ *             at GET /api/appendages/events?after=N. Nothing drives it.
+ *   "pixel":  din=N [count=1..8]. SK6812s on one line (the Key's own light): on with r, g, b and ms,
+ *             or off; every on ends by itself.
+ *       key:       button pin=1
+ *       key-light: pixel din=2
+ *       red:       button pin=9
+ *       blue:      button pin=8
+ * Free pins: 1, 2 (Port A) and 8, 9 (Port B). 17 and 18 are the LLM module's serial link.
  */
 #pragma once
+#include <cstdint>
 #include <string>
 
 struct cJSON;
@@ -34,6 +46,9 @@ cJSON* list();
  * @return nullptr on success with answer filled, else the HTTP status, with error filled.
  */
 const char* act(const std::string& name, const cJSON* body, cJSON* answer, std::string& error);
+
+/** @brief The buttons' presses, releases and holds after a seq: {"events": [...], "last", "nowMs"}. */
+cJSON* events(uint32_t after);
 
 /** @brief The night ceiling on a light's level, 0 to 100. 100 is no ceiling. Not saved. */
 void set_light_cap(int level);

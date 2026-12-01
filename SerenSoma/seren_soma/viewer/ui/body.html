@@ -56,6 +56,8 @@
   <div class="card">
     <h3>Firmware</h3>
     <div class="facts" id="fwFacts"></div>
+    <div class="facts" id="fwBodies"></div>
+    <label class="field"><span>Install on</span><select id="fwBody"></select></label>
     <p class="muted tiny">Fetch a release (checked against its SHA256SUMS) or stage a build of your own
       (<code>stack-chan.bin</code>), then install it: the robot is offered it once, on its next check-in, shows its
       progress, and reboots into it. If the new one can't check in, it goes back to the old one on the next reboot.</p>
@@ -364,6 +366,13 @@
       <p class="muted tiny" id="apSync"></p>
       <div class="row"><button class="btn" id="apApply">Send to the robot</button></div>
       <div class="msg tiny" id="apMsg"></div>
+      <h4>Add a unit you've plugged in</h4>
+      <p class="muted tiny">Pick it and the port it's in, and its parts go into the list above, ticked, on that port's
+        pins. Nothing reaches the robot until Send. Port C is the LLM module's serial link, so it isn't offered.</p>
+      <label class="field"><span>Unit</span><select id="apUnit"></select></label>
+      <label class="field"><span>Port</span><select id="apPort"></select></label>
+      <label class="field"><span>Name</span><input id="apUnitName" maxlength="18" placeholder="its parts are named from this"></label>
+      <div class="row"><button class="btn" onclick="apAddUnit()">Add it to the list</button></div>
     </div>
     <div class="apside">
       <div class="card">
@@ -400,5 +409,58 @@
         <div class="msg tiny" id="fanMsg"></div>
       </div>
     </div>
+  </div>
+</section>
+
+<section class="view" id="bodies">
+  <div class="card">
+    <h3>Bodies</h3>
+    <p class="muted tiny">The robots this box knows, and who is wearing each one. One mind can wear several bodies;
+      a body has one occupant at most, or none (vacant). Soma drives one robot today, the one in its config; the rest
+      are listed with their own tokens and are known when they check in, but get no voice until the voice server can
+      hold more than one (docs/bodies.md).</p>
+    <div id="bdTable"></div>
+    <div class="row"><button class="btn" onclick="bodiesWipe()">Wipe every body…</button></div>
+    <div class="msg tiny" id="bdMsg"></div>
+  </div>
+  <div class="card">
+    <h3>Plugged in by USB</h3>
+    <p class="muted tiny">Plug a StackChan into the computer this Soma runs on. It shows up here, stock firmware or
+      ours. Soma reads it first and writes nothing until you say: then one flash gives it the firmware, its face, your
+      Wi-Fi and its own token, and it checks in by itself. Setting it up wipes whatever was on it.</p>
+    <div id="usbPorts"></div>
+    <div id="usbForm" hidden>
+      <div class="facts" id="usbChip"></div>
+      <label class="field"><span>Name</span><input id="usbName" maxlength="24" placeholder="kitchen"></label>
+      <label class="field"><span>Network</span><input id="usbSsid" maxlength="32" autocomplete="off"></label>
+      <label class="field"><span>Password</span><input id="usbPass" type="password" maxlength="64" autocomplete="new-password"></label>
+      <label class="row"><input type="checkbox" id="usbBench"> <span class="tiny">A bench body</span></label>
+      <label class="row" id="usbSureRow" hidden><input type="checkbox" id="usbSure"> <span class="tiny">I'm sure: wipe it anyway</span></label>
+      <label class="row" id="usbRewipeRow" hidden><input type="checkbox" id="usbRewipe"> <span class="tiny">Set it up again from scratch (a new token)</span></label>
+      <div class="row"><button class="btn primary" onclick="usbSetup()">Set it up</button></div>
+    </div>
+    <div id="usbJob"></div>
+    <div class="msg tiny" id="usbMsg"></div>
+  </div>
+  <div class="card">
+    <h3>Add a body</h3>
+    <p class="muted tiny">Give it a name, make its card, then: flash the robot over USB (a stock CoreS3 needs this
+      once), copy the card to its microSD as <code>soma.yaml</code>, and boot it. It checks in with its own token and
+      shows up here with its address.</p>
+    <label class="field"><span>Name</span><input id="bdName" maxlength="24" placeholder="kitchen"></label>
+    <label class="row"><input type="checkbox" id="bdBench"> <span class="tiny">A bench body: no build-ups, no touch
+      reading, kept out of the mic-light history</span></label>
+    <label class="field"><span>Occupant</span><input id="bdOccupant" maxlength="24" placeholder="leave empty: vacant"></label>
+    <div class="row"><button class="btn primary" id="bdAdd" onclick="bodiesAdd()">Add it</button></div>
+  </div>
+  <div class="card">
+    <h3>A body's card</h3>
+    <p class="muted tiny">The <code>soma.yaml</code> for one listed body, with its own token in it. The Wi-Fi password
+      goes into the file and isn't kept here.</p>
+    <label class="field"><span>Body</span><select id="bdCardFor"></select></label>
+    <label class="field"><span>Network</span><input id="bdSsid" maxlength="32" autocomplete="off"></label>
+    <label class="field"><span>Password</span><input id="bdPass" type="password" maxlength="64" autocomplete="new-password"></label>
+    <div class="row"><button class="btn" onclick="bodiesCard()">Download its soma.yaml</button></div>
+    <div class="msg tiny" id="bdCardMsg"></div>
   </div>
 </section>

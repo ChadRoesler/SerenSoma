@@ -1,0 +1,14 @@
+# M5 Module LLM (AX630C): a computer of its own in the stack, on the serial link G17/G18 (Port C's pins).
+#
+# Not a pin appendage: there's nothing to send to the firmware's list. The robot finds it by pinging it
+# over the serial link (POST /api/bench-llm), and what runs on it is SerenGanglion, a project of its own.
+# It's in the catalogue so the list of what a robot can carry is whole, and so Port C reads as taken.
+
+appendage: 1
+name: llm
+title: M5 Module LLM (AX630C)
+by: Chad and Wren
+attach: stack
+uses: [17, 18]                  # Port C's two pins: nothing else may go there while it's in the stack
+detect: llm-ping
+needs: "nothing to add: it's found by its ping, and SerenGanglion runs on it"
