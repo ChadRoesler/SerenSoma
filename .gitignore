@@ -22,3 +22,4 @@ firmware/tools/__pycache__/
 
 # A face's art: big, and this repo is public. Un-ignore on purpose, not by accident.
 /wrenFace/
+docs/ui/
