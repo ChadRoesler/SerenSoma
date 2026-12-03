@@ -163,21 +163,35 @@ def test_a_blank_voice_is_left_to_lodestar(tmp_path):
 
 
 def test_the_page_builds_the_body_set_up_and_firmware_included():
-    """1 Dec 2026, Chad's drawing: Status, Bodies, Firmware, Appendages, Diagnostics, Logs, in that order. Set up
-    is gone as a tab; sending settings to a robot on the network lives on Bodies now."""
+    """2 Dec 2026, Chad's drawings (docs/ui): Status, Firmware, Appendages, Diagnostics, Logs, in that order. Bodies
+    folded into Status: each body's card has its Settings (what was "send settings to the driven robot"), its Logs,
+    and the roster ends in "+ Add a body" (USB, or an SD card). Modals sit outside every tab, so a hidden tab
+    can't hide them. The rest of the tabs the same day: Firmware's Install is a modal that says where it goes,
+    Appendages lists the kinds and every body each is on, Diagnostics picks a body, and every info marker is the
+    one drawn marker (Chad: the ⓘ glyph "look like poop") with its words in data-tip, not a title."""
     import re
     from pathlib import Path
 
     from seren_meninges.viewer import render_from_dir
     html = render_from_dir(Path(voice.__file__).parent / "viewer" / "ui", title="SerenSoma", brand="Seren<b>Soma</b>")
-    for want in ('data-tab="firmware"', 'id="suSend"', 'id="fwFetch"', 'id="fwRepo"', 'id="apBody"', 'id="stBodies"',
-                 "/robot/config", "/firmware/install", "/firmware/repo"):
+    for want in ('data-tab="firmware"', 'id="suSend"', 'id="fwFetch"', 'id="fwRepo"', 'id="apKinds"', 'id="stBodies"',
+                 'id="setModal"', 'id="addModal"', 'id="stLogModal"', 'id="usbPorts"', 'id="bdCardFor"',
+                 'id="fwModal"', 'id="fwmTo"', 'id="apDiagModal"', 'id="apPutModal"', 'id="apApply"', 'id="dgBody"',
+                 'id="logSource"', "/robot/config", "/firmware/install", "/firmware/repo", "/api/log`", "/usb/setup",
+                 "/appendages/apply", "/appendages/catalogue"):
         assert want in html, want
-    assert 'data-tab="setup"' not in html
+    assert 'data-tab="setup"' not in html and 'id="bodies"' not in html
     tabs = re.findall(r'class="tab" data-tab="(\w+)"', html)
-    assert tabs == ["status", "bodies", "firmware", "appendages", "diagnostics", "logs"]
-    bodies = html[html.index('<section class="view" id="bodies">'):]
-    assert 'id="suSend"' in bodies[:bodies.index("</section>")]   # folded into Bodies
+    assert tabs == ["status", "firmware", "appendages", "diagnostics", "logs"]
+    settings = html[html.index('<div class="modal-back" id="setModal">'):]
+    assert 'id="suSend"' in settings[:settings.index('<div class="modal-back" id="addModal">')]
+    views = html[html.index('<main id="views">'):html.index("</main>")]
+    last_view = views.rindex("</section>")
+    for modal in ("stLogModal", "setModal", "addModal", "fwModal", "apDiagModal", "apPutModal"):
+        assert views.index(f'id="{modal}"') > last_view, f"{modal} is inside a tab"
+    assert "ⓘ" not in html
+    markers = re.findall(r'<span class="info"[^>]*>', html)
+    assert markers and all('data-tip="' in m and 'tabindex="0"' in m and "title=" not in m for m in markers), markers[:3]
 
 
 def test_the_dead_air_timer_starts_from_the_yaml_and_then_is_live(tmp_path):

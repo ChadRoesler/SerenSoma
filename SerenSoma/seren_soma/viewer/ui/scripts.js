@@ -1,9 +1,77 @@
-// ── SerenSoma: is it alive, and its log for whoever's helping ────────
+// ── SerenSoma: the bodies, their firmware and parts, and a log for whoever's helping ──
 const $ = id => document.getElementById(id);
 function why(e) { return /^401/.test(e.message) ? "This page needs the body's token (🔑 Token, top right). It's the file 'token' in the state folder." : e.message; }
 function ago(s) { const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`; }
+// ── The info marker: a short label on the page, the why one look away (docs/ui: Chad's drawings carry no prose).
+// One marker everywhere (Chad, 2 Dec 2026: the circled-i glyph "look like poop"): a span the CSS draws as a crisp SVG,
+// and one popover for all of them. Hover or focus shows it; a click or a tap pins it; Esc, a click elsewhere,
+// a scroll or a second click puts it away. A marker inside a <summary> or a <label> doesn't toggle either.
+const tip = text => `<span class="info" role="button" tabindex="0" aria-label="What's this?" data-tip="${escapeHtml(text)}"></span>`;
+const TIP = { pop: null, on: null, pinned: false };
+function tipShow(m, pinned) {
+  if (!TIP.pop) {
+    TIP.pop = Object.assign(document.createElement("div"), { id: "tipPop", role: "tooltip" });
+    document.body.append(TIP.pop);
+  }
+  if (TIP.on && TIP.on !== m) TIP.on.classList.remove("on");
+  TIP.on = m; TIP.pinned = !!pinned; m.classList.add("on");
+  const p = TIP.pop;
+  p.textContent = m.dataset.tip || ""; p.classList.add("open"); p.style.left = "0px"; p.style.top = "0px";
+  const r = m.getBoundingClientRect(), w = p.offsetWidth, h = p.offsetHeight, pad = 8;
+  const left = Math.max(pad, Math.min(innerWidth - w - pad, r.left + r.width / 2 - w / 2));
+  const below = r.bottom + 8 + h <= innerHeight - pad;
+  p.style.left = `${left}px`; p.style.top = `${below ? r.bottom + 8 : Math.max(pad, r.top - h - 8)}px`;
+  p.classList.toggle("above", !below);
+  p.style.setProperty("--arrow", `${Math.max(10, Math.min(w - 10, r.left + r.width / 2 - left))}px`);
+}
+function tipHide() {
+  if (TIP.on) TIP.on.classList.remove("on");
+  TIP.on = null; TIP.pinned = false;
+  if (TIP.pop) TIP.pop.classList.remove("open");
+}
+const infoOf = t => t && t.closest ? t.closest(".info[data-tip]") : null;
+document.addEventListener("mouseover", e => { const m = infoOf(e.target); if (m && !TIP.pinned) tipShow(m); });
+document.addEventListener("mouseout", e => {
+  const m = infoOf(e.target);
+  if (m && !TIP.pinned && TIP.on === m && !m.contains(e.relatedTarget)) tipHide();
+});
+document.addEventListener("focusin", e => { const m = infoOf(e.target); if (m && !TIP.pinned) tipShow(m); });
+document.addEventListener("focusout", e => { const m = infoOf(e.target); if (m && TIP.on === m && !TIP.pinned) tipHide(); });
+document.addEventListener("click", e => {
+  const m = infoOf(e.target);
+  if (m) {   // capture: stop a <summary> folding or a <label> ticking its box
+    e.preventDefault(); e.stopPropagation();
+    if (TIP.on === m && TIP.pinned) tipHide(); else tipShow(m, true);
+    return;
+  }
+  if (TIP.on && !(e.target.closest && e.target.closest("#tipPop"))) tipHide();
+}, true);
+document.addEventListener("keydown", e => {
+  const m = infoOf(e.target);
+  if (m && (e.key === "Enter" || e.key === " ")) {
+    e.preventDefault(); e.stopPropagation();
+    if (TIP.on === m && TIP.pinned) tipHide(); else tipShow(m, true);
+  } else if (e.key === "Escape" && TIP.on) { e.stopPropagation(); tipHide(); }
+}, true);
+// The page repaints itself (Status every 10 s), which replaces the marker a tip hangs from: find its twin and
+// stay. A scroll or a resize moves the tip with its marker; a marker that's gone for good takes the tip with it.
+function tipFollow() {
+  if (!TIP.on) return;
+  if (!TIP.on.isConnected) {
+    const twin = [...document.querySelectorAll(".info[data-tip]")].find(m => m.dataset.tip === TIP.on.dataset.tip && m.offsetParent);
+    if (!twin) return tipHide();
+    TIP.on = twin;
+  }
+  if (!TIP.on.offsetParent) return tipHide();      // its tab or fold closed
+  tipShow(TIP.on, TIP.pinned);
+}
+new MutationObserver(() => { if (TIP.on && !TIP.on.isConnected) tipFollow(); })
+  .observe(document.documentElement, { childList: true, subtree: true });
+addEventListener("scroll", tipFollow, true);
+addEventListener("resize", tipFollow);
 
 function paintAbout(a) {
+  ST.about = a;
   const rows = [
     ["Version", a.version], ["Up", ago(a.up_seconds)], ["Robot", a.robot], ["Tells it to call", a.advertise],
     ["Voice channel", a.channel_open ? (a.speaking ? "open, speaking" : a.deaf ? "open, not listening" : "open, listening") : "closed"],
@@ -14,25 +82,103 @@ function paintAbout(a) {
   $("facts").innerHTML = rows.map(([k, v]) => `<span>${escapeHtml(k)}</span><b>${escapeHtml(v)}</b>`).join("");
 }
 
-let LOG = [];
-async function loadLogs() {
-  try {
-    const r = await api(`/api/logs?lines=${$("logLines").value}`);
-    LOG = r.lines;
-    $("logText").textContent = LOG.join("\n") || "(the log is empty)";
-    const pre = $("logText"); pre.scrollTop = pre.scrollHeight;
-  } catch (e) { $("logText").textContent = why(e); }
+// ── Modals: open, close, Esc. Closed by ✖ or Esc only, never by a stray click outside (a half-typed
+// Wi-Fi password, or a USB write, shouldn't vanish because the mouse slipped). ──
+function modalOpen(id) { $(id).classList.add("open"); }
+function modalClose(id) {
+  $(id).classList.remove("open");
+  if (id === "setModal") forgetSecrets();
+  if (id === "addModal") { $("usbPass").value = ""; $("bdPass").value = ""; }
+  if (id === "fwModal") { $("fwmPass").value = ""; clearTimeout(FW.timer); }
+  if (id === "apPutModal" || id === "apDiagModal") apOpen();
+}
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") document.querySelectorAll(".modal-back.open").forEach(m => { if (m.id !== "tokenModal") modalClose(m.id); });
+});
+
+// ── One log panel, used wherever a log shows: the Logs tab (this box) and a body's Logs (docs/ui/logs.txt) ──
+// makeLog(el, {title(), fetch(lines) -> [line, ...], note?}) draws Copy / Refresh / Last N lines / Export and the box.
+function makeLog(el, o) {
+  el.innerHTML = `<div class="row logbar">
+      <button class="btn primary" data-a="copy">Copy</button>
+      <button class="btn" data-a="refresh">Refresh</button>
+      <label class="muted tiny">Last <select data-a="lines"><option>100</option><option selected>200</option><option>500</option><option>2000</option></select> lines</label>
+      ${o.note ? tip(o.note) : ""}
+      <span class="muted tiny" data-a="msg"></span>
+      <span class="spacer"></span>
+      <button class="btn" data-a="export">Export</button>
+    </div>
+    <pre class="log">…</pre>`;
+  const q = a => el.querySelector(`[data-a="${a}"]`), pre = el.querySelector("pre");
+  const panel = { lines: [] };
+  const text = () => `${o.title()}, ${new Date().toISOString()}\n` + panel.lines.join("\n");
+  panel.load = async () => {
+    q("msg").textContent = "";
+    try {
+      panel.lines = await o.fetch(Number(q("lines").value));
+      pre.textContent = panel.lines.join("\n") || (o.empty || "(the log is empty)");
+      pre.scrollTop = pre.scrollHeight;
+    } catch (e) { panel.lines = []; pre.textContent = why(e); }
+  };
+  q("refresh").onclick = panel.load;
+  q("lines").onchange = panel.load;
+  q("copy").onclick = async () => {
+    if (!panel.lines.length) await panel.load();
+    try { await navigator.clipboard.writeText(text()); q("msg").textContent = `Copied ${panel.lines.length} lines.`; }
+    catch (e) {   // no clipboard without https on some browsers: select it so ctrl+c works
+      const r = document.createRange(); r.selectNodeContents(pre);
+      const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
+      q("msg").textContent = "Selected: press Ctrl+C.";
+    }
+  };
+  q("export").onclick = async () => {
+    if (!panel.lines.length) await panel.load();
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+    download(`${o.title().toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${stamp}.txt`, text(), "text/plain");
+  };
+  return panel;
 }
 
-async function copyLogs() {
-  if (!LOG.length) await loadLogs();
-  const text = `SerenSoma log, ${new Date().toISOString()}\n` + LOG.join("\n");
-  try { await navigator.clipboard.writeText(text); $("copyMsg").textContent = `Copied ${LOG.length} lines.`; }
-  catch (e) {   // no clipboard without https on some browsers: select it so ctrl+c works
-    const r = document.createRange(); r.selectNodeContents($("logText"));
-    const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
-    $("copyMsg").textContent = "Selected: press Ctrl+C.";
-  }
+// A robot's own recent log, asked through this box (which adds the robot's token). Plain text, no line count:
+// the last n are cut here. `keep` narrows it to lines that name something (an appendage's modal).
+async function robotLog(name, n, keep) {
+  let lines = (await getText(`/robots/${encodeURIComponent(name)}/api/log`)).split(/\r?\n/);
+  if (lines.length && !lines[lines.length - 1]) lines.pop();
+  if (keep) lines = lines.filter(keep);
+  return lines.slice(-n);
+}
+const ROBOT_LOG_NOTE = "The robot's own recent log, kept in its memory. A restart starts it again.";
+
+// The Logs tab: this box's own log, or any body's, picked at the top (docs/ui/logs.txt).
+let SOMA_LOG = null;
+async function loadLogs() {
+  const pick = $("logSource"), keep = pick.value;
+  try {
+    const t = await getJson("/bodies");
+    pick.innerHTML = '<option value="">Soma (this box)</option>' + t.bodies.filter(b => b.url).map(b =>
+      `<option value="${escapeHtml(b.name)}">${escapeHtml(b.name)}${b.driven ? " (driven)" : ""}</option>`).join("");
+    pick.value = t.bodies.some(b => b.name === keep && b.url) ? keep : "";
+  } catch (e) { /* an older Soma without bodies: this box's log only */ }
+  SOMA_LOG = SOMA_LOG || makeLog($("logPanel"), {
+    title: () => $("logSource").value ? `${$("logSource").value} log` : "SerenSoma log",
+    note: "Soma's own log: what anyone says to it never shows here, each thing it heard is only how many words, and a token shows as <token>. A body's log is the robot's own recent log, kept in its memory; a restart starts it again. Paste what you copy anywhere you like.",
+    fetch: async n => $("logSource").value ? robotLog($("logSource").value, n) : (await api(`/api/logs?lines=${n}`)).lines,
+  });
+  return SOMA_LOG.load();
+}
+
+// A body's Logs button: that robot's log in the same panel.
+const BODY_LOG = { panel: null, name: null };
+function stLogs(name) {
+  BODY_LOG.name = name;
+  BODY_LOG.panel = BODY_LOG.panel || makeLog($("stLogPanel"), {
+    title: () => `${BODY_LOG.name} log`,
+    note: ROBOT_LOG_NOTE,
+    fetch: n => robotLog(BODY_LOG.name, n),
+  });
+  $("stLogTitle").textContent = `${name} log`;
+  modalOpen("stLogModal");
+  BODY_LOG.panel.load();
 }
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -40,41 +186,210 @@ document.addEventListener("DOMContentLoaded", () => {
   statusOpen();
 });
 
-// ── Status: one fold-out card per body, its own state and its own parts (Chad's drawing, 1 Dec 2026) ──
-const ST = { open: {}, timer: null };
+// ── Status: one fold-out card per body (Chad's drawing, docs/ui/status.txt) ──
+// The header row says what it is and whether it's well; the card under it says why, and holds its
+// buttons. Checkboxes wait for Save. ↺ asks that one body again: it never reboots anything.
+const ST = { open: {}, timer: null, list: [], info: {}, pending: {}, msg: {}, about: null };
+const stUrl = name => `/bodies/${encodeURIComponent(name)}`;
+const hostOf = url => url ? url.replace(/^https?:\/\//, "").replace(/\/$/, "").replace(/:8080$/, "") : "";
+const stBody = name => ST.list.find(b => b.name === name);
+
+async function stAsk(b) {
+  const status = async () => {
+    if (!b.url) return { s: { error: "hasn't checked in yet", offline: true }, ms: null };
+    const t0 = performance.now();
+    try { const s = await getJson(`${stUrl(b.name)}/status`); return { s, ms: Math.round(performance.now() - t0) }; }
+    catch (e) { return { s: { error: e.message, offline: /couldn't reach/.test(e.message) }, ms: null }; }
+  };
+  const [{ s, ms }, ap] = await Promise.all([status(), getJson(`/appendages?body=${encodeURIComponent(b.name)}`).catch(() => null)]);
+  ST.info[b.name] = { s, ms, ap };
+}
+
 async function statusOpen() {
   clearTimeout(ST.timer);
   let t;
   try { t = await getJson("/bodies"); } catch (e) { $("stBodies").innerHTML = `<p class="msg tiny bad">${escapeHtml(why(e))}</p>`; return; }
-  if (!t.bodies.length) {
-    $("stBodies").innerHTML = '<div class="card"><p class="muted tiny">No bodies yet. Plug a StackChan in and set it up on the Bodies tab.</p></div>';
-    return;
-  }
-  const cards = await Promise.all(t.bodies.map(async b => {
-    const [s, ap] = await Promise.all([
-      b.url ? getJson(`/bodies/${encodeURIComponent(b.name)}/status`).catch(e => ({ error: e.message })) : Promise.resolve({ error: "hasn't checked in yet" }),
-      getJson(`/appendages?body=${encodeURIComponent(b.name)}`).catch(() => null)]);
-    return { b, s, ap };
-  }));
-  $("stBodies").innerHTML = cards.map(({ b, s, ap }) => {
-    const online = !s.error, open = ST.open[b.name] ?? (b.driven || cards.length === 1);
-    const p = s.power || {};
-    const facts = online ? [
-      ["Firmware", s.firmware], ["Up", ago(Math.round((s.uptimeMs || 0) / 1000))], ["Battery", `${s.batteryLevel ?? "?"}%${s.charging ? ", charging" : ""}`],
-      ["USB", p.usbGood ? `${(p.usbMv / 1000).toFixed(2)} V` : "no"], ["Chip", p.chipTempC != null ? `${p.chipTempC} °C` : "?"],
-      ["Free memory", `${Math.round((s.freeInternalHeap || 0) / 1024)} KB inside`], ["Address", b.url], ["MAC", b.mac || "?"],
-    ] : [["Not answering", s.error], ["Address", b.url || "none yet"], ["MAC", b.mac || "?"]];
-    const robotSays = ap && ap.robot && ap.robot.reported ? ap.robot.appendages : null;
-    const parts = robotSays ? robotSays.map(a => `<li>${a.ok ? "✓" : "✗"} ${escapeHtml(a.name)} <span class="muted">${escapeHtml(a.kind)}</span>${a.ok ? "" : ` <span class="bad tiny">${escapeHtml(a.error || "")}</span>`}</li>`)
-                        : (ap ? ap.plan.filter(a => a.on).map(a => `<li>${escapeHtml(a.name)} <span class="muted">${escapeHtml(a.kind)}, planned</span></li>`) : []);
-    return `<details class="card stbody" ${open ? "open" : ""} ontoggle="ST.open['${b.name}'] = this.open">
-      <summary><b>${escapeHtml(b.name)}</b> <span class="muted tiny">${b.vacant ? "vacant" : "worn by " + escapeHtml(b.occupant)}${b.driven ? " · driven" : ""}${b.bench ? " · bench" : ""}</span>
-        <span class="tiny ${online ? "ok" : "bad"}">${online ? "● online" : "○ offline"}</span></summary>
-      <div class="stgrid"><div class="facts">${facts.map(([k, v]) => `<span>${escapeHtml(k)}</span><b>${escapeHtml(v ?? "?")}</b>`).join("")}</div>
-        <div class="stparts"><h4>Appendages</h4><ul class="tiny">${parts.join("") || '<li class="muted">nothing attached</li>'}</ul></div></div>
-    </details>`;
-  }).join("");
+  ST.list = t.bodies;
+  await Promise.all(ST.list.map(stAsk));
+  stPaint();
   if (document.querySelector('[data-tab="status"].active')) ST.timer = setTimeout(statusOpen, 10000);
+}
+
+async function stRefresh(name) {
+  const b = stBody(name);
+  if (!b) return statusOpen();
+  delete ST.info[name]; ST.msg[name] = null; stPaint();
+  await stAsk(b); stPaint();
+}
+
+// ── Units: a body's parts gathered back into the units they came from ──
+// The robot (and the plan) list parts: "key" a button, "key_light" a pixel. Somebody plugged in a Key, so that's
+// what the page says: "Key · Port A: button + light". A part no catalogue unit explains is shown on its own.
+const shortTitle = t => String(t || "").replace(/^M5 (Unit|Module) /, "").replace(/\s*\(.*$/, "");
+const KIND_WORD = { button: "button", pixel: "light", flashlight: "light" };
+const kindWord = k => KIND_WORD[k] || k;
+const reEsc = s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function partRole(tpl, kind) {
+  const suf = tpl.replace("{name}", "").replace(/^_/, ""), w = kindWord(kind);
+  return !suf ? w : suf === w ? suf : `${suf} ${w}`;
+}
+// Which port a unit's parts sit on, from the plan's pins and the port wiring; failing that, the bare GPIOs.
+function portOf(ap, names) {
+  const ports = ap.ports || {};
+  for (const n of names) {
+    const e = (ap.plan || []).find(x => x.name === n);
+    if (!e) continue;
+    const pins = Object.values(e.pins || {});
+    for (const g of pins) for (const [p, wires] of Object.entries(ports)) if (Object.values(wires).includes(g)) return `Port ${p}`;
+    if (pins.length) return pins.map(g => `G${g}`).join(" ");
+  }
+  return "";
+}
+function unitsOf(ap) {
+  if (!ap) return [];
+  const said = ap.robot && ap.robot.reported ? ap.robot.appendages || [] : null;
+  const ticked = (ap.plan || []).filter(a => a.on);
+  const parts = said ? said.map(a => ({ name: a.name, kind: a.kind, ok: a.ok, error: a.error, state: a.state }))
+    .concat(ticked.filter(a => !said.some(x => x.name === a.name)).map(a => ({ name: a.name, kind: a.kind, ok: true, planned: true })))
+    : ticked.map(a => ({ name: a.name, kind: a.kind, ok: true, planned: true }));
+  const left = new Map(parts.map(p => [p.name, p])), out = [];
+  const add = (unit, u, n, mine) => {
+    mine.forEach(x => left.delete(x.p.name));
+    const ps = mine.map(x => x.p);
+    out.push({ unit, title: u ? u.title : ps[0].kind, short: u ? shortTitle(u.title) : ps[0].name, name: n,
+      named: !!u && n !== u.name, roles: mine.map(x => x.role), parts: ps.map(x => x.name), state: ps.map(x => x.state),
+      where: portOf(ap, ps.map(x => x.name)), ok: ps.every(x => x.ok), planned: ps.every(x => x.planned),
+      error: ps.filter(x => !x.ok).map(x => `${x.name}: ${x.error || "not working"}`).join("; ") });
+  };
+  const cat = Object.entries(ap.catalogue || {}).filter(([, u]) => u.parts && u.parts.length)
+    .sort((a, b) => b[1].parts.length - a[1].parts.length);
+  for (const [id, u] of cat) {
+    const first = u.parts[0], re = new RegExp("^" + reEsc(first.name).replace("\\{name\\}", "(.+)") + "$");
+    for (const p of [...left.values()]) {
+      if (!left.has(p.name) || p.kind !== first.kind) continue;
+      const m = p.name.match(re);
+      if (!m) continue;
+      const mine = u.parts.map(q => ({ q, p: left.get(q.name.replace("{name}", m[1])), role: partRole(q.name, q.kind) }));
+      if (mine.every(x => x.p && x.p.kind === x.q.kind)) add(id, u, m[1], mine);
+    }
+  }
+  for (const p of [...left.values()]) add(null, null, p.name, [{ p, role: kindWord(p.kind) }]);
+  return out;
+}
+const unitLabel = x => `${x.short}${x.named ? ` “${x.name}”` : ""}${x.where ? ` · ${x.where}` : ""}: ${x.roles.join(" + ")}`;
+const unitMark = x => !x.ok ? "✗" : x.planned ? "○" : "●";
+const unitWhy = x => !x.ok ? x.error : x.planned ? "In the list here, but the robot hasn't got it yet: Send it from the Appendages tab." : "Working.";
+
+function stState(i) {
+  if (!i) return { cls: "wait", label: "… asking", why: "" };
+  if (i.s.error) return i.s.offline ? { cls: "off", label: "⭘ offline", why: i.s.error } : { cls: "bad", label: "⮾ error", why: i.s.error };
+  const broken = unitsOf(i.ap).filter(a => !a.ok);
+  if (broken.length) return { cls: "bad", label: "⮾ error", why: broken.map(a => a.error).join("; ") };
+  return { cls: "ok", label: "⏺ online", why: "" };
+}
+
+function stCard(b) {
+  const i = ST.info[b.name], s = (i && i.s) || {}, on = !!i && !s.error, st = stState(i);
+  const p = s.power || {}, pend = ST.pending[b.name] || {}, n = b.name;   // names are a-z, 0-9 and dashes: safe in an onclick
+  const open = ST.open[n] ?? (b.driven || ST.list.length === 1);
+  const flags = [b.driven && "driven", b.bench && "bench"].filter(Boolean).join(", ");
+  // The firmware doesn't report camera or microphone switches yet; when /api/status carries
+  // privacy: {cameraOff, micOff}, the icons show by themselves.
+  const priv = s.privacy || {};
+  const icons = (priv.cameraOff ? '<span title="Camera off">🎥🚫</span>' : "") + (priv.micOff ? '<span title="Microphone off">🎙️🚫</span>' : "");
+  const val = v => on ? (v ?? "?") : "—";
+  const units = unitsOf(i && i.ap);
+  const inv = units.map(x => `<li class="${x.ok ? (x.planned ? "muted" : "") : "bad"}" title="${escapeHtml(unitWhy(x))}">${unitMark(x)} ${escapeHtml(unitLabel(x))}</li>`).join("")
+            || '<li class="muted">nothing attached</li>';
+  // No catalogue unit says it's one-only, so every kind stays on offer: two flashlights is fine.
+  const can = Object.values((i && i.ap && i.ap.catalogue) || {}).map(u =>
+    `<li class="muted"${u.addable ? "" : ` title="${escapeHtml(u.why || "")}"`}>○ ${escapeHtml(shortTitle(u.title))}</li>`).join("");
+  const bench = pend.bench ?? b.bench, drive = b.driven || !!pend.driven;
+  const dirty = (pend.bench !== undefined && pend.bench !== b.bench) || (!!pend.driven && !b.driven);
+  const voice = b.driven ? `this box${ST.about ? ", " + ST.about.advertise : ""}` : "none yet";
+  const m = ST.msg[n];
+  return `<details class="card stbody" ${open ? "open" : ""} ontoggle="ST.open['${n}'] = this.open">
+    <summary class="sthead">
+      <b class="name">${escapeHtml(n)}</b>
+      <span class="ip">${escapeHtml(hostOf(b.url) || "no address yet")}</span>
+      <span class="who">${b.vacant ? '<span class="muted">vacant</span>' : escapeHtml(b.occupant)}</span>
+      <span class="flags muted">${escapeHtml(flags)}</span>
+      <span class="priv">${icons}</span>
+      <span class="state ${st.cls}" title="${escapeHtml(st.why)}">${st.label}</span>
+      <button class="btn ghost small" title="Ask it again (never reboots)" onclick="event.preventDefault(); event.stopPropagation(); stRefresh('${n}')">↺</button>
+    </summary>
+    <div class="stgrid">
+      <div class="facts">
+        <span>Firmware</span><b>${escapeHtml(val(s.firmware))}</b>
+        <span>MAC</span><b>${escapeHtml(b.mac || "?")}</b>
+        <span>Address</span><b>${escapeHtml(b.url || "none yet")}</b>
+      </div>
+      <div class="facts">
+        <span>Temp ${tip("The power chip's temperature.")}</span><b>${escapeHtml(on && p.chipTempC != null ? p.chipTempC + " °C" : "—")}</b>
+        <span>Ping ${tip("How long this box took to get its status back.")}</span><b>${escapeHtml(i && i.ms != null ? i.ms + " ms" : "—")}</b>
+        <span>Wi-Fi ${tip("The robot doesn't say which network it's on yet.")}</span><b>—</b>
+      </div>
+      <div class="stparts">
+        <h4>Appendages ${tip("What's attached, by unit and port: ● working, ✗ in trouble, ○ in the list but not on the robot yet (hover a line for why). Below it, the units this box knows. To change them, use the Appendages tab.")}</h4>
+        <ul class="inv">${inv}</ul>
+        ${can ? `<div class="tiny muted">Can add</div><ul class="inv">${can}</ul>` : ""}
+      </div>
+      <div class="facts stwide">
+        <span>Voice server ${tip(b.driven ? "The box it talks and listens through. Change it in Settings." : "Only the driven body has a voice today. A voice server per body comes later (docs/bodies.md, step 4).")}</span><b>${escapeHtml(voice)}</b>
+        <span>Driver ${tip("Which mind wears this body. Change it in Settings.")}</span><b>${b.vacant ? '<span class="muted">nobody (vacant)</span>' : escapeHtml(b.occupant)}</b>
+      </div>
+      <div class="stflags">
+        <label><input type="checkbox" ${drive ? "checked" : ""} ${b.driven ? "disabled" : ""} onchange="stStage('${n}', 'driven', this.checked)"> Driven
+          ${tip(b.driven ? "This is the robot Soma talks to. To change that, tick Driven on another body." : "Tick and Save to make this the robot Soma talks to. Only one body is driven at a time.")}</label>
+        <label><input type="checkbox" disabled> Disable camera ${tip("Coming: the robot can't switch its camera off yet.")}</label>
+        <label><input type="checkbox" ${bench ? "checked" : ""} onchange="stStage('${n}', 'bench', this.checked)"> Bench
+          ${tip("A body for testing and appendage work: no build-ups, no touch reading, kept out of the mic-light history.")}</label>
+        <label><input type="checkbox" disabled> Disable microphone ${tip("Coming: the robot can't switch its microphone off yet.")}</label>
+      </div>
+    </div>
+    ${on ? `<details class="stmore"><summary class="tiny muted">More about it</summary><div class="facts tiny">
+      <span>Battery</span><b>${escapeHtml(`${s.batteryLevel ?? "?"}%${s.charging ? ", charging" : ""}`)}</b>
+      <span>Up</span><b>${escapeHtml(ago(Math.round((s.uptimeMs || 0) / 1000)))}</b>
+      <span>USB power</span><b>${escapeHtml(p.usbGood ? `${(p.usbMv / 1000).toFixed(2)} V` : "no")}</b>
+      <span>Free memory</span><b>${escapeHtml(`${Math.round((s.freeInternalHeap || 0) / 1024)} KB inside`)}</b>
+      <span>Last restart</span><b>${escapeHtml(s.resetReason || "?")}</b></div></details>` : ""}
+    ${st.why ? `<p class="sterr tiny">${escapeHtml(st.why)}</p>` : ""}
+    <div class="stfoot">
+      <button class="btn danger" ${b.driven ? 'disabled title="The driven body can\'t be removed: make another one driven first"' : ""} onclick="bodiesRemove('${n}')">Remove</button>
+      <span class="spacer"></span>
+      <button class="btn" onclick="stSettings('${n}')">Settings</button>
+      <button class="btn" ${b.url ? "" : 'disabled title="It hasn\'t checked in yet"'} onclick="stLogs('${n}')">Logs</button>
+      <button class="btn primary" id="stSave-${n}" ${dirty ? "" : "disabled"} onclick="stSave('${n}')">Save</button>
+    </div>
+    ${m ? `<div class="msg tiny ${m.bad ? "bad" : "ok"}">${escapeHtml(m.text)}</div>` : ""}
+  </details>`;
+}
+
+function stPaint() {
+  keepingScroll("#stBodies", () => {
+    $("stBodies").innerHTML = ST.list.length ? ST.list.map(stCard).join("")
+      : '<div class="card"><p class="muted tiny">No bodies yet. Use ＋ Add a body, below.</p></div>';
+  });
+}
+
+function stStage(name, what, value) {
+  const b = stBody(name), pend = ST.pending[name] = ST.pending[name] || {};
+  if (value === (what === "driven" ? b.driven : b.bench)) delete pend[what]; else pend[what] = value;
+  const dirty = (pend.bench !== undefined && pend.bench !== b.bench) || (!!pend.driven && !b.driven);
+  const btn = $(`stSave-${name}`); if (btn) btn.disabled = !dirty;
+}
+
+async function stSave(name) {
+  const b = stBody(name), pend = ST.pending[name] || {};
+  if (pend.driven && !b.driven && !confirm(`Make ${name} the robot Soma talks to? Its token becomes Soma's robot token, and the one ` +
+      "driven now keeps its own as a listed body. Anything holding the old robot token directly needs it again.")) return;
+  try {
+    if (pend.bench !== undefined && pend.bench !== b.bench) await post(stUrl(name), { bench: pend.bench });
+    if (pend.driven && !b.driven) await post(stUrl(name), { driven: true });
+    delete ST.pending[name];
+    ST.msg[name] = { text: "Saved." };
+  } catch (e) { ST.msg[name] = { text: e.message, bad: true }; }
+  statusOpen();
 }
 
 // ── Set up and Firmware: this box's own routes ──────────────────────
@@ -107,7 +422,38 @@ function setupKeys() {
 }
 function forgetSecrets() { $("suPass").value = ""; $("suTsKey").value = ""; }
 
+// The Settings modal on a body's card. Send goes to the driven robot only (/robot/config: Soma keeps the
+// driven robot's token, and rotates it); any body can have its card made.
+const SET = { name: null };
+function stSettings(name) {
+  const b = stBody(name); if (!b) return;
+  SET.name = name;
+  $("setTitle").textContent = `Settings: ${name}`;
+  $("setName").value = name; $("setOccupant").value = b.occupant || "";
+  ["suSsid", "suPass", "suVoice", "suTsKey", "suTsName"].forEach(id => { $(id).value = ""; });
+  $("suRotate").checked = false;
+  $("suSend").disabled = !b.driven; $("suRotate").disabled = !b.driven;
+  $("suWhich").textContent = b.driven ? "" : "Soma can only send settings to the robot it drives. For this one, download its card and put it on its SD card.";
+  say("setMsg", ""); say("suMsg", "");
+  modalOpen("setModal");
+}
+async function setSaveBody() {
+  const b = stBody(SET.name); if (!b) return;
+  const to = $("setName").value.trim(), who = $("setOccupant").value.trim() || null, change = {};
+  if (to && to !== b.name) change.rename = to;
+  if (who !== (b.occupant || null)) change.occupant = who;
+  if (!Object.keys(change).length) { say("setMsg", "Nothing changed."); return; }
+  try {
+    await post(stUrl(b.name), change);
+    if (change.rename) { ST.open[to] = ST.open[b.name]; SET.name = to; $("setTitle").textContent = `Settings: ${to}`; }
+    say("setMsg", "Saved.");
+    statusOpen();
+  } catch (e) { say("setMsg", e.message, true); }
+}
+
 async function setupSend() {
+  const b = stBody(SET.name);
+  if (!b || !b.driven) { say("suMsg", "Soma can only send settings to the robot it drives.", true); return; }
   const keys = setupKeys(), rotate = $("suRotate").checked;
   const what = [keys.wifi && `Wi-Fi to ${keys.wifi.ssid}`, `voice server ${keys.voice}`,
                 keys.tailnet && "the tailnet", rotate && "a new token"].filter(Boolean).join(", ");
@@ -123,9 +469,11 @@ async function setupSend() {
 }
 
 async function setupCard() {
+  const b = stBody(SET.name);
+  const path = !b || b.driven ? "/robot/soma.yaml" : `${stUrl(b.name)}/soma.yaml`;   // the driven body's card, or that body's own
   say("suMsg", "Making it...");
   try {
-    const text = await (await post("/robot/soma.yaml", setupKeys())).text();
+    const text = await (await post(path, setupKeys())).text();
     const a = Object.assign(document.createElement("a"),
                             { href: URL.createObjectURL(new Blob([text], { type: "text/yaml" })), download: "soma.yaml" });
     document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
@@ -135,36 +483,41 @@ async function setupCard() {
   } catch (e) { say("suMsg", e.message, true); }
 }
 
+// ── Firmware (docs/ui/firmware.txt): the list, newest few first, the rest under Previous releases ──
+const FW = { data: null, bodies: [], usb: null, version: null, probe: null, timer: null };
+const FW_SHOWN = 3;
+const isDev = v => /dev/i.test(v || "");
+// "release fw-v0.1.1" from the repo in use links to that release; "uploaded" is a build of your own.
+function fwFrom(s, repo) {
+  const m = /^release (\S+)/.exec(s.source || "");
+  if (!m) return escapeHtml(s.source || "?");
+  if (!repo) return `release <span class="muted tiny">${escapeHtml(m[1])}</span>`;
+  return `${escapeHtml(repo.split("/").pop())}<br><a class="tiny" href="https://github.com/${encodeURI(repo)}/releases/tag/${encodeURIComponent(m[1])}" ` +
+         `target="_blank" rel="noopener">${escapeHtml(m[1])} on GitHub</a>`;
+}
 async function loadFirmware() {
   let f;
   try { f = await (await call("/firmware", {})).json(); } catch (e) { say("fwMsg", e.message, true); return; }
-  $("fwFacts").innerHTML = "";
+  FW.data = f;
   if (document.activeElement !== $("fwRepo")) $("fwRepo").value = f.repo || "";
-  $("fwRepo").title = f.repo_custom ? "set here; empty it and Use it to go back to the config's" : "the config's";
-  // Every robot, what it runs and what's armed for it; and where an install goes (30 Nov 2026: two bodies).
   const bodies = f.bodies || [], armedFor = f.armed_for || {};
-  $("fwBodies").innerHTML = bodies.map(b => {
-    const armedHere = armedFor[b.name] ? `, ${armedFor[b.name].version} armed` : "";
-    return `<span>${escapeHtml(b.name)}${b.driven ? " (driven)" : ""}</span><b>${escapeHtml(b.online ? b.firmware : "not answering")}${escapeHtml(armedHere)}</b>`;
-  }).join("");
-  const pick = $("fwBody"), keep = pick.value;
-  pick.innerHTML = bodies.map(b => `<option value="${escapeHtml(b.name)}">${escapeHtml(b.name)}${b.driven ? " (driven)" : ""}</option>`).join("") ||
-    '<option value="">the robot</option>';
-  if (keep && bodies.some(b => b.name === keep)) pick.value = keep;
-  // Nothing falls off this list by itself. The newest few show; the rest wait under Previous versions.
   const staged = f.staged || [], armed = f.armed ? f.armed.version : null;
   const row = s => {
-    const on = bodies.filter(b => b.firmware === s.version).map(b => `on ${b.name}`);
-    const armedOn = Object.entries(armedFor).filter(([, a]) => a.version === s.version).map(([n]) => `armed for ${n || "the robot"}`);
-    const note = [...(on.length ? on : (s.version === f.robot ? ["on the robot"] : [])), ...armedOn].join(", ");
-    return `<tr><td>${escapeHtml(s.version)}${note ? ` <span class="muted tiny">${note}</span>` : ""}</td>` +
-      `<td>${escapeHtml(s.source)}</td><td>${Math.round(s.size / 1024)} KB</td>` +
-      `<td class="num">${new Date(s.staged_at * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</td>` +
-      `<td><button class="btn" data-fw="${escapeHtml(s.version)}">Install</button> ` +
-      `<button class="btn" data-fwdrop="${escapeHtml(s.version)}"${s.version === armed ? " disabled" : ""}>Remove</button></td></tr>`;
+    const on = bodies.filter(b => b.firmware === s.version).map(b => b.name);
+    if (!on.length && !bodies.length && s.version === f.robot) on.push("the robot");
+    const armedOn = Object.entries(armedFor).filter(([, a]) => a.version === s.version).map(([n]) => n || "the robot");
+    const note = [on.length && `on ${on.join(", ")}`, armedOn.length && `armed for ${armedOn.join(", ")}`].filter(Boolean).join(" · ");
+    const isArmed = s.version === armed || armedOn.length;
+    return `<tr><td><b>${escapeHtml(s.version)}</b>${isDev(s.version) ? ' <span class="pill">dev</span>' : ""}` +
+      `${note ? `<br><span class="muted tiny">${escapeHtml(note)}</span>` : ""}</td>` +
+      `<td>${fwFrom(s, f.repo)}</td><td class="num">${Math.round(s.size / 1024).toLocaleString()} KB</td>` +
+      `<td class="num">${new Date(s.staged_at * 1000).toLocaleDateString([], { dateStyle: "medium" })}</td>` +
+      `<td class="acts"><button class="btn danger" data-fwdrop="${escapeHtml(s.version)}"` +
+      `${isArmed ? ' disabled title="It\'s armed for a robot\'s next check-in"' : ""}>Remove</button>` +
+      `<button class="btn primary" data-fw="${escapeHtml(s.version)}">Install</button></td></tr>`;
   };
   $("fwRows").innerHTML = staged.slice(0, FW_SHOWN).map(row).join("") ||
-    `<tr><td colspan="5" class="muted tiny">Nothing staged yet.</td></tr>`;
+    `<tr><td colspan="5" class="muted tiny">Nothing here yet: Fetch Latest, or upload a build.</td></tr>`;
   const older = staged.slice(FW_SHOWN);
   $("fwOlder").hidden = !older.length;
   $("fwOlderCount").textContent = older.length;
@@ -172,7 +525,6 @@ async function loadFirmware() {
   document.querySelectorAll("#firmware button[data-fw]").forEach(b => b.onclick = () => installFirmware(b.dataset.fw));
   document.querySelectorAll("#firmware button[data-fwdrop]").forEach(b => b.onclick = () => removeFirmware(b.dataset.fwdrop));
 }
-const FW_SHOWN = 3;
 
 async function fwRepoSave() {
   try {
@@ -183,8 +535,11 @@ async function fwRepoSave() {
 }
 
 async function removeFirmware(version) {
-  if (!confirm(`Remove ${version} from this box? The robot is not touched. A release can be fetched again; ` +
-               "a build of your own is gone unless you still have the file.")) return;
+  const on = ((FW.data && FW.data.bodies) || []).filter(b => b.firmware === version).map(b => b.name);
+  const running = on.length ? `\n\n${on.join(", ")} ${on.length > 1 ? "are running it and keep" : "is running it and keeps"} running it; ` +
+                              "you just can't install it again from here." : "";
+  if (!confirm(`Remove ${version} from this box?${running}\n\nA release can be fetched again; a build of your own is gone ` +
+               "unless you still have the file.")) return;
   try {
     await call(`/firmware/staged/${encodeURIComponent(version)}`, { method: "DELETE" });
     say("fwMsg", `Removed ${version}.`); loadFirmware();
@@ -195,31 +550,129 @@ async function fetchFirmware() {
   say("fwMsg", "Fetching the latest release and checking it...");
   try {
     const s = await (await post("/firmware/fetch", { version: "latest" })).json();
-    say("fwMsg", `Staged ${s.version} (${s.source}), checked.`); loadFirmware();
+    say("fwMsg", `Got ${s.version} (${s.source}), checked.`); loadFirmware();
   } catch (e) { say("fwMsg", e.message, true); }
 }
 
 async function uploadFirmware() {
   const file = $("fwFile").files[0], version = $("fwVersion").value.trim();
   if (!file || !version) { say("fwMsg", "Pick the .bin and say its version.", true); return; }
-  say("fwMsg", "Staging it...");
+  say("fwMsg", "Uploading it...");
   try {
     const s = await (await call(`/firmware/upload?version=${encodeURIComponent(version)}`,
                                 { method: "PUT", headers: { "Content-Type": "application/octet-stream" }, body: file })).json();
-    say("fwMsg", `Staged ${s.version}.`); $("fwFile").value = ""; loadFirmware();
+    say("fwMsg", `Added ${s.version}.`); $("fwFile").value = ""; $("fwVersion").value = ""; loadFirmware();
   } catch (e) { say("fwMsg", e.message, true); }
 }
 
+// ── Install: where it goes. A body on the network is offered it on its next check-in (and rebooted so that's
+// now); a robot on USB is set up with it from scratch, the same way as ＋ Add a body. ──
+function fwmPartsPaint() {
+  $("fwmParts").innerHTML = Object.values((AP.data && AP.data.catalogue) || {}).map(c =>
+    `<li><label><input type="checkbox" disabled> ${escapeHtml(shortTitle(c.title))}</label></li>`).join("") ||
+    '<li class="muted">the list comes with the appendage build work</li>';
+}
 async function installFirmware(version) {
-  const body = $("fwBody").value, who = body || "the robot";
-  if (!confirm(`Install firmware ${version} on ${who}? It reboots, downloads it, and reboots again into it. ` +
+  FW.version = version; FW.probe = null;
+  $("fwmTitle").textContent = `Install ${version}`;
+  ["fwmName", "fwmSsid", "fwmPass"].forEach(id => { $(id).value = ""; });
+  ["fwmBench", "fwmReplace", "fwmSure"].forEach(id => { $(id).checked = false; });
+  $("fwmJob").innerHTML = ""; say("fwmMsg", "");
+  fwmPartsPaint();
+  modalOpen("fwModal");
+  const [t, u] = await Promise.all([getJson("/bodies").catch(() => ({ bodies: [] })), getJson("/usb").catch(() => null)]);
+  FW.bodies = t.bodies || []; FW.usb = u;
+  const run = Object.fromEntries(((FW.data && FW.data.bodies) || []).map(b => [b.name, b]));
+  const ports = u && u.available ? u.ports || [] : [];   // USB shows only when one is plugged in
+  const pick = $("fwmTo"), keep = pick.value;
+  pick.innerHTML = FW.bodies.map(b => {
+    const r = run[b.name], state = !b.url ? "hasn't checked in" : r && r.online ? `on ${r.firmware}` : "not answering";
+    return `<option value="${escapeHtml(b.name)}"${b.url ? "" : " disabled"}>${escapeHtml(b.name)}${b.driven ? " (driven)" : ""} · ${escapeHtml(state)}</option>`;
+  }).join("") + ports.map(p => `<option value="usb:${escapeHtml(p.port)}">USB ${escapeHtml(p.port)} · ${p.body ? escapeHtml(p.body) : "new"}</option>`).join("");
+  const can = [...pick.options].filter(o => !o.disabled).map(o => o.value);
+  pick.value = can.includes(keep) ? keep : (FW.bodies.find(b => b.driven && b.url) || {}).name || can[0] || "";
+  if (!AP.data) getJson("/appendages").then(d => { AP.data = AP.data || d; fwmPartsPaint(); }).catch(() => {});
+  fwmPaint();
+}
+
+const fwmUsb = () => $("fwmTo").value.startsWith("usb:") ? $("fwmTo").value.slice(4) : null;
+async function fwmPaint() {
+  const port = fwmUsb(), v = FW.version;
+  $("fwmNet").hidden = !!port; $("fwmUsb").hidden = !port;
+  $("fwmGo").textContent = port ? "Set it up" : "Install";
+  $("fwmGo").disabled = !$("fwmTo").value;
+  let bench = false, who = "";
+  if (port) {
+    bench = $("fwmBench").checked; who = $("fwmName").value.trim() || "this robot";
+    if (!FW.probe || FW.probe.port !== port) {
+      FW.probe = { port }; $("fwmChip").innerHTML = ""; $("fwmReplaceRow").hidden = true; $("fwmSureRow").hidden = true;
+      say("fwmMsg", `Reading ${port}; nothing is written...`);
+      try {
+        const p = await usbProbeCall(port);
+        if (fwmUsb() !== port) return;
+        FW.probe = { port, p };
+        $("fwmChip").innerHTML = facts([["Chip", p.chip || "?"], ["Flash", p.flash_mb ? p.flash_mb + " MB" : "?"],
+          ["PSRAM", p.psram_mb ? p.psram_mb + " MB" : "not reported"], ["MAC", p.mac || "?"]]);
+        $("fwmSureRow").hidden = p.looks_like_cores3;
+        $("fwmReplaceRow").hidden = !p.body;     // "Replace existing config": only a robot that's already a body
+        if (p.body && !$("fwmName").value) $("fwmName").value = p.body;
+        say("fwmMsg", p.looks_like_cores3 ? (p.body ? `That's ${p.body}, already a body here.` : "That's a CoreS3. Name it and give it your Wi-Fi.")
+                                          : "This doesn't look like a CoreS3: " + p.problems.join("; "), !p.looks_like_cores3);
+      } catch (e) { say("fwmMsg", e.message, true); }
+    }
+  } else {
+    const b = FW.bodies.find(x => x.name === $("fwmTo").value);
+    const r = b && ((FW.data && FW.data.bodies) || []).find(x => x.name === b.name);
+    bench = !!(b && b.bench); who = b ? b.name : "";
+    $("fwmFacts").innerHTML = b ? facts([["Running now", r && r.online ? r.firmware : "not answering: it gets it on its next check-in"],
+                                         ["Address", b.url || "none yet"]]) : "";
+    say("fwmMsg", "");
+  }
+  // Chad, 1 Dec 2026: the bench bodies are the dev ones. Say so when a build goes the other way; don't stop it.
+  const warn = !$("fwmTo").value ? "" : isDev(v) && !bench ? `${v} is a dev build, and ${who} isn't a bench body.`
+             : !isDev(v) && bench ? `${v} is a release build, and ${who} is a bench body.` : "";
+  $("fwmWarn").textContent = warn; $("fwmWarn").hidden = !warn;
+}
+
+async function fwmInstall() {
+  const port = fwmUsb(), v = FW.version;
+  if (port) {
+    const name = $("fwmName").value.trim();
+    if (!confirm(`Set up the robot on ${port} as ${name} with ${v}? Everything on it is wiped and replaced. ` +
+                 "Leave it plugged in until it says it's done.")) return;
+    try {
+      const r = await usbSetupCall({ port, name, version: v, bench: $("fwmBench").checked,
+        wifi: { ssid: $("fwmSsid").value.trim(), password: $("fwmPass").value },
+        sure: $("fwmSure").checked, rewipe: $("fwmReplace").checked });
+      $("fwmPass").value = "";
+      say("fwmMsg", `Writing firmware ${r.firmware} to ${r.body}. Leave it plugged in.`);
+      fwmWatch(r.job);
+    } catch (e) { say("fwmMsg", e.message, true); }
+    return;
+  }
+  const body = $("fwmTo").value, b = FW.bodies.find(x => x.name === body);
+  if (!confirm(`Install firmware ${v} on ${body}? It reboots, downloads it, and reboots again into it. ` +
                "Leave it plugged in until its face is back.")) return;
   try {
-    const r = await (await post("/firmware/install", body ? { version, body } : { version })).json();
-    say("fwMsg", r.rebooting ? `${version} armed for ${who}, and it's rebooting to take it. Give it a couple of minutes.`
-                             : `${version} armed for ${who}'s next check-in (it didn't take the reboot: restart it by hand).`);
+    const r = await (await post("/firmware/install", b && !b.driven ? { version: v, body } : { version: v })).json();
+    say("fwmMsg", r.rebooting ? `${v} is armed for ${body}, and it's rebooting to take it. Give it a couple of minutes.`
+                              : `${v} is armed for ${body}'s next check-in (it didn't take the reboot: restart it by hand).`);
+    say("fwMsg", `${v} armed for ${body}.`);
     loadFirmware();
-  } catch (e) { say("fwMsg", e.message, true); }
+  } catch (e) { say("fwmMsg", e.message, true); }
+}
+// A USB write in progress, shown in the Install modal until it's done.
+async function fwmWatch(job) {
+  clearTimeout(FW.timer);
+  if (job) {
+    const pct = Math.round(job.percent);
+    $("fwmJob").innerHTML = `<div class="tiny">${job.state === "writing" ? `Writing ${escapeHtml(job.body)}: ${pct}%`
+      : job.state === "done" ? `${escapeHtml(job.body)} is written. It's rebooting, joining the Wi-Fi and checking in; watch for it on Status.`
+      : `It stopped: ${escapeHtml(job.error || "unknown")}`}</div><progress max="100" value="${pct}" style="width:100%"></progress>`;
+    if (job.state === "done") bodiesRefreshSoon();
+    if (job.state !== "writing") return;
+  }
+  FW.timer = setTimeout(async () => { try { fwmWatch((await getJson("/usb")).job); } catch (e) { /* the next look */ } }, 1000);
 }
 
 // ── The dead-air timer: a live setting ──────────────────────────────
@@ -344,8 +797,8 @@ async function touchLoop() {
     const started = Date.now();
     try {
       // the first look only sets the clock, so the record can be asked for the last 20 s and no more
-      const [p, raw] = await Promise.all([getJson("/bench/touch-probe"),
-                                          TB.clock ? getText(`/bench/touch-raw?since=${TB.since}`) : "", screenRound()]);
+      const [p, raw] = await Promise.all([getJson(bp("touch-probe")),
+                                          TB.clock ? getText(`${bp("touch-raw")}?since=${TB.since}`) : "", screenRound()]);
       if (!TB.clock || p.uptimeMs < TB.clock.ms) {      // first look, or the robot rebooted and its clock with it
         TB.feed = []; TB.since = Math.max(0, p.uptimeMs - STRIP_MS);
       } else takeFeed(raw);
@@ -372,7 +825,7 @@ function touchWatch(on) {
 
 async function touchTune() {
   try {
-    const p = await (await post("/bench/touch-probe", { type: $("tbType").value, level: Number($("tbLevel").value) })).json();
+    const p = await (await post(bp("touch-probe"), { type: $("tbType").value, level: Number($("tbLevel").value) })).json();
     paintCells(p); TB.last = p;
     say("tbMsg", `Running at ${p.sensitivity.type}, level ${p.sensitivity.level} until the next boot.`);
   } catch (e) { say("tbMsg", e.message, true); }
@@ -494,7 +947,7 @@ async function setZero(servo, zero) {
                                : `Put the ${servo} servo's 0° back to the build's default? The robot keeps this.`;
   if (!confirm(what)) return;
   try {
-    SV.last = await (await post("/bench/servo", { servo, zero })).json(); paintServos(SV.last);
+    SV.last = await (await post(bp("servo"), { servo, zero })).json(); paintServos(SV.last);
     say("svZeroMsg", `${servo}: 0° is now step ${SV.last[servo].zero}.`);
   } catch (e) { say("svZeroMsg", e.message, true); }
 }
@@ -503,7 +956,7 @@ async function servoLoop() {
   while (SV.on && showing("servos")) {
     const started = Date.now();
     if (!SV.running) {    // a sweep reads the servos itself; two readers would only slow it
-      try { SV.last = await getJson("/bench/servo"); paintServos(SV.last); say("svMsg", ""); }
+      try { SV.last = await getJson(bp("servo")); paintServos(SV.last); say("svMsg", ""); }
       catch (e) { say("svMsg", e.message, true); await sleep(1500); }
     }
     await sleep(Math.max(0, 250 - (Date.now() - started)));
@@ -517,11 +970,11 @@ function servoWatch(on) {
 }
 
 async function servoSet(change) {
-  try { SV.last = await (await post("/bench/servo", change)).json(); paintServos(SV.last); say("svMsg", ""); return true; }
+  try { SV.last = await (await post(bp("servo"), change)).json(); paintServos(SV.last); say("svMsg", ""); return true; }
   catch (e) { say("svMsg", e.message, true); return false; }
 }
 async function headTo(body) {
-  try { await post("/bench/head", body); say("svMsg", ""); return true; }
+  try { await post(bp("head"), body); say("svMsg", ""); return true; }
   catch (e) { say("svMsg", e.message, true); return false; }
 }
 function sliderBody() { return { yaw: Number($("svYaw").value), pitch: Number($("svPitch").value), speed: Number($("svSpeed").value) }; }
@@ -536,7 +989,7 @@ async function settle(axis, timeout) {
   const end = Date.now() + timeout; let still = 0, v = null;
   await sleep(250);
   while (Date.now() < end) {
-    v = (await getJson("/bench/servo"))[axis];
+    v = (await getJson(bp("servo")))[axis];
     if (!v.ok) throw new Error(`the ${axis} servo didn't answer`);
     still = v.moving ? 0 : still + 1;
     if (still >= 2) break;
@@ -685,7 +1138,7 @@ function paintScreen(s) {
 
 async function screenRound() {
   if (SC.none) return;
-  try { paintScreen(await getJson("/bench/screen-touch")); }
+  try { paintScreen(await getJson(bp("screen-touch"))); }
   catch (e) {
     // firmware from before the screen feed: say so once and stop asking, the pads still work
     SC.none = /no \/api\/screen-touch/.test(e.message);
@@ -719,7 +1172,7 @@ function paintLeds() {
 
 async function sendFrame(frame) {
   try {
-    await post("/bench/leds", { frame });
+    await post(bp("leds"), { frame });
     LD.shown = frame.map(c => c.map(v => v.toString(16).padStart(2, "0")).join(""));
     // only the swatches: redrawing the cells would take a label being typed with it
     $("ldCells").querySelectorAll(".led i").forEach((sw, i) => { sw.style.background = "#" + LD.shown[i]; });
@@ -746,7 +1199,7 @@ async function walkLeds() {
 
 async function readLeds() {
   try {
-    const s = await getJson("/bench/status");
+    const s = await getJson(bp("status"));
     LD.shown = Array.from({ length: 12 }, (_, i) => (s.leds || "").slice(i * 6, i * 6 + 6) || "000000");
     paintLeds(); say("ldMsg", "");
   } catch (e) { say("ldMsg", e.message, true); }
@@ -833,8 +1286,8 @@ function keepLogOpen() {
 }
 
 document.addEventListener("DOMContentLoaded", () => {
-  watch(() => showing("voice") && "/api/voice-timing", 2000, paintVoice, e => { $("vcFacts").textContent = why(e); });
-  watch(() => showing("voice") && "/talk", 2000, paintTalk, e => { $("tkFacts").textContent = why(e); });
+  watch(() => showing("voice") && DG.driven && "/api/voice-timing", 2000, paintVoice, e => { $("vcFacts").textContent = why(e); });
+  watch(() => showing("voice") && DG.driven && "/talk", 2000, paintTalk, e => { $("tkFacts").textContent = why(e); });
   keepLogOpen();
   $("tkOn").onclick = () => setTalk({ minutes: Number($("tkMinutes").value) });
   $("tkOff").onclick = () => setTalk({ on: false });
@@ -958,7 +1411,7 @@ async function powerLoop() {
   while (PW.on && showing("power")) {
     const began = Date.now();
     let failed = "";
-    try { powerTake(await getJson("/bench/status")); }
+    try { powerTake(await getJson(bp("status"))); }
     catch (e) { PW.rows.push({ t: Date.now(), miss: true }); failed = e.message; }
     if (failed) say("pwMsg", failed, true); else say("pwMsg", "");
     paintPower();
@@ -1004,202 +1457,363 @@ function showSub(id) {
   document.querySelectorAll(".subtabs .subtab").forEach(b => b.classList.toggle("active", b.dataset.sub === id));
   document.querySelectorAll(".subview").forEach(v => v.classList.toggle("active", v.id === id));
   try { localStorage.setItem("soma_diag_sub", id); } catch (e) { /* fine */ }
-  if (id === "voice") voiceOpen(); else benchOpen();
+  dgNote(id);
+  if (id === "voice") { if (DG.driven) voiceOpen(); } else benchOpen();
 }
-function diagOpen() {
+
+// Which body the benches talk to (docs/ui/diagnostics.txt: "Body ⏷"). The driven one goes through /bench, as
+// it always has; any other through /robots/<name>/api, which adds that robot's own token. The touch chart and
+// the LED labels are this box's (/bench/map), and the fan bench card only reaches the driven robot.
+const DG = { body: "", driven: true };
+const bp = what => DG.driven || !DG.body ? `/bench/${what}` : `/robots/${encodeURIComponent(DG.body)}/api/${what}`;
+function dgNote(id) {
+  const voiceOff = id === "voice" && !DG.driven;
+  $("dgNote").hidden = !voiceOff;
+  $("dgNote").textContent = voiceOff ? `Voice runs through the driven body only, for now: pick it above to see its voice. ${DG.body} has none yet.` : "";
+  document.querySelectorAll("#voice > .card").forEach(c => { c.hidden = voiceOff; });
+}
+// Stop every live loop: a loop started for one body mustn't carry on asking another.
+function dgStop() {
+  touchWatch(false); TB.on = false; TB.clock = null; TB.feed = []; SC.none = false; SC.trail = [];
+  if (SV.on) servoWatch(false);
+  if (PW.on) { PW.on = false; $("pwWatch").textContent = "Start watching"; }
+  PW.rows = [];
+}
+// quiet: diagOpen is choosing the body and shows the section itself.
+function dgPick(name, quiet) {
+  const b = (DG.list || []).find(x => x.name === name);
+  if (!b || name === DG.body) return;
+  dgStop();
+  DG.body = name; DG.driven = !!b.driven;
+  try { localStorage.setItem("soma_diag_body", name); } catch (e) { /* fine */ }
+  $("dgWho").textContent = b.driven ? "the driven body" : b.bench ? "a bench body" : "";
+  if (quiet) return;
+  const sub = document.querySelector(".subtabs .subtab.active");
+  showSub(sub ? sub.dataset.sub : "voice");
+}
+async function diagOpen() {
   let id = "voice";
   try { const kept = localStorage.getItem("soma_diag_sub"); if (SUBS.includes(kept)) id = kept; } catch (e) { /* fine */ }
+  // Offline bodies are listed, greyed, and can't be picked: there'd be nothing to ask.
+  try {
+    const t = await getJson("/bodies");
+    DG.list = t.bodies;
+    await Promise.all(t.bodies.filter(b => !ST.info[b.name]).map(stAsk));
+    const up = b => b.url && ST.info[b.name] && !ST.info[b.name].s.offline;
+    let kept = ""; try { kept = localStorage.getItem("soma_diag_body") || ""; } catch (e) { /* fine */ }
+    $("dgBody").innerHTML = t.bodies.map(b => `<option value="${escapeHtml(b.name)}"${up(b) ? "" : " disabled"}>` +
+      `${escapeHtml(b.name)}${b.driven ? " (driven)" : ""}${up(b) ? "" : " · offline"}</option>`).join("");
+    const pick = [DG.body, kept, (t.bodies.find(b => b.driven) || {}).name].find(n => n && t.bodies.some(b => b.name === n && up(b)))
+              || ((t.bodies.find(up) || {}).name) || "";
+    if (pick && pick !== DG.body) dgPick(pick, true);
+    $("dgBody").value = DG.body;
+  } catch (e) { DG.list = []; DG.body = ""; DG.driven = true; $("dgBody").innerHTML = '<option>the robot</option>'; }
   showSub(id);
 }
 
-// ── Appendages: the plan, checked, and what the robot says it carries ─
-// firmware/docs/appendages.md is the design. The plan and its pin check are this box's; "Send to the
-// robot" makes the ticked ones the robot's list. Against firmware from before the registry the robot
-// reports nothing and the Diagnostics pane says so.
-const AP = { data: null, sel: null, level: 20, secs: 5, body: "" };
-const apQ = () => AP.body ? `?body=${encodeURIComponent(AP.body)}` : "";   // which body's parts (1 Dec 2026)   // 20: 1.6% of torch, inside what was comfortable in a dark room
+// ── Appendages (docs/ui/appendages.txt): the kinds on the left; what one is and every body it's on, on the right ──
+// firmware/docs/appendages.md is the design. Each body has its own list here (?body=); "Send to the robot" makes
+// that list the robot's, and it restarts to read it. A list with pin problems is kept, so you can see what's
+// wrong, but it can't be sent. Against firmware from before the registry the robot reports nothing, and says why.
+const AP = { data: null, sel: null, level: 20, secs: 5, bodies: [], per: {}, diag: null, log: null, put: null };
+// 20: 1.6% of torch, inside what was comfortable in a dark room
+const apQ = body => body ? `?body=${encodeURIComponent(body)}` : "";
+const apUnit = id => ((AP.data && AP.data.catalogue) || {})[id];
+const isFan = u => !!u && u.name === "fan" && u.attach === "stack";   // driven by the bench card until the i2c kind
+
 async function apOpen() {
-  fanRead();
   try {
     const t = await getJson("/bodies");
-    if (!AP.body) AP.body = (t.bodies.find(b => b.driven) || t.bodies[0] || {}).name || "";
-    $("apBody").innerHTML = t.bodies.map(b => `<option value="${escapeHtml(b.name)}">${escapeHtml(b.name)}${b.driven ? " (driven)" : ""}${b.bench ? " (bench)" : ""}</option>`).join("");
-    $("apBody").value = AP.body;
-  } catch (e) { /* an older Soma without bodies: the driven robot, as before */ }
-  try { AP.data = await getJson(`/appendages${apQ()}`); say("apMsg", ""); }
-  catch (e) { say("apMsg", why(e), true); return; }
-  if (!AP.data.plan.some(a => a.name === AP.sel)) AP.sel = AP.data.plan.length ? AP.data.plan[0].name : null;
+    AP.bodies = t.bodies;
+  } catch (e) { AP.bodies = [{ name: "", driven: true, url: "?" }]; }   // an older Soma without bodies: the driven robot
+  const got = await Promise.all(AP.bodies.map(b => getJson(`/appendages${apQ(b.name)}`).catch(e => ({ error: why(e) }))));
+  AP.per = Object.fromEntries(AP.bodies.map((b, i) => [b.name, got[i]]));
+  const any = AP.per[(AP.bodies.find(b => b.driven) || {}).name] || got.find(d => d && !d.error);
+  if (!any || any.error) { say("apMsg", (any && any.error) || "No body answered.", true); return; }
+  AP.data = any; say("apMsg", "");
+  if (!AP.sel || (!apUnit(AP.sel) && AP.sel !== "_other")) AP.sel = Object.keys(AP.data.catalogue)[0] || null;
   apPaint();
-  apUnits();
 }
 
-// The catalogue's units, and the ports a unit can go in (Port C never: it's the LLM module's serial link).
-function apUnits() {
-  const units = (AP.data && AP.data.catalogue) || {}, sel = $("apUnit");
-  if (!sel) return;
-  const keep = sel.value;
-  // Every unit is listed; one the firmware can't drive yet (the fan) or that isn't added at all (the LLM
-  // module, found by its ping) shows greyed out with the reason.
-  sel.innerHTML = Object.entries(units).map(([id, u]) =>
-    `<option value="${escapeHtml(id)}"${u.addable ? "" : " disabled"}>${escapeHtml(u.title)}${u.addable ? "" : " — " + escapeHtml(u.why || "not addable")}</option>`
-  ).join("") || "<option disabled>no units in the catalogue</option>";
-  if (keep && units[keep] && units[keep].addable) sel.value = keep;
-  else { const first = Object.entries(units).find(([, u]) => u.addable); if (first) sel.value = first[0]; }
-  const paint = () => {
-    const u = units[sel.value];
-    $("apPort").innerHTML = (u ? u.ports : []).map(p => `<option>${escapeHtml(p)}</option>`).join("");
-    $("apUnitName").placeholder = u ? `${u.name} (its parts: ${u.parts.map(x => x.name.replace("{name}", u.name)).join(", ")})` : "";
-  };
-  sel.onchange = paint; paint();
+// Every body's units of one kind: [{body, x (from unitsOf)}].
+function apInstalled(id) {
+  const out = [];
+  AP.bodies.forEach(b => {
+    const d = AP.per[b.name];
+    if (d && !d.error) unitsOf(d).forEach(x => { if (id === "_other" ? !x.unit : x.unit === id) out.push({ b, x }); });
+  });
+  return out;
 }
-async function apAddUnit() {
-  const unit = $("apUnit").value, port = $("apPort").value, name = $("apUnitName").value.trim();
-  try {
-    AP.data = await (await post(`/appendages/catalogue${apQ()}`, { unit, port, name })).json();
-    say("apMsg", `Added to the list on Port ${port}. Check the pins, then Send to the robot.`);
-    $("apUnitName").value = "";
-    apPaint(); apUnits();
-  } catch (e) { say("apMsg", e.message, true); }
-}
-async function apSave(plan) {
-  try {
-    AP.data = await (await call(`/appendages${apQ()}`, { method: "PUT", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ appendages: plan }) })).json();
-    say("apMsg", "Kept.");
-  } catch (e) { say("apMsg", e.message, true); }
-  apPaint();
-}
+
 function apPaint() {
   const d = AP.data; if (!d) return;
-  const chk = d.check;
-  $("apList").innerHTML = d.plan.map(a => {
-    const ok = chk.appendages[a.name].ok;
-    return `<div class="apitem${a.name === AP.sel ? " sel" : ""}${ok ? "" : " bad"}" data-name="${escapeHtml(a.name)}">
-      <input type="checkbox" ${a.on ? "checked" : ""} data-name="${escapeHtml(a.name)}" title="In the robot's list">
-      <span>${escapeHtml(a.name)}<br><span class="muted tiny">${escapeHtml(a.kind)}${ok ? "" : " · pin problem"}</span></span></div>`;
-  }).join("") || `<p class="muted tiny">No appendages in the plan.</p>`;
-  $("apList").querySelectorAll(".apitem").forEach(el => el.onclick = e => {
-    if (e.target.tagName === "INPUT") return;
-    AP.sel = el.dataset.name; apPaint();
-  });
-  $("apList").querySelectorAll("input[type=checkbox]").forEach(cb => cb.onchange = () => {
-    apSave(d.plan.map(a => a.name === cb.dataset.name ? { ...a, on: cb.checked } : a));
-  });
-  const b = chk.budget;
-  $("apBudget").innerHTML = facts([["Free pins used", `${b.used} of ${b.free}`],
-    ["Left", b.left.length ? b.left.map(p => `G${p}`).join(" ") : "none"]]);
-  // what the robot carries beside what is ticked here, so a list that hasn't been sent shows
-  const ticked = d.plan.filter(x => x.on).map(x => x.name).sort().join(", ") || "nothing";
-  const carried = d.robot.reported ? ((d.robot.appendages || []).map(x => x.name).sort().join(", ") || "nothing") : null;
-  $("apSync").textContent = carried === null ? d.robot.why
-    : carried === ticked ? `The robot carries what's ticked: ${carried}.`
-    : `The robot carries ${carried}; ticked here is ${ticked}. Send to the robot to make them match.`;
-  $("apApply").onclick = apApply;
-  $("apApply").disabled = carried === null;
+  const cat = d.catalogue;
+  const others = apInstalled("_other");
+  $("apKinds").innerHTML = Object.entries(cat).map(([id, u]) => {
+    const n = apInstalled(id).length;
+    return `<div class="apitem${id === AP.sel ? " sel" : ""}" data-id="${escapeHtml(id)}"><span>${escapeHtml(shortTitle(u.title))}<br>` +
+      `<span class="muted tiny">${u.attach === "stack" ? "in the stack" : "on a port"}${n ? ` · on ${n} bod${n > 1 ? "ies" : "y"}` : ""}</span></span></div>`;
+  }).join("") + (others.length ? `<div class="apitem${AP.sel === "_other" ? " sel" : ""}" data-id="_other"><span>Other parts<br>` +
+    `<span class="muted tiny">not from a unit here</span></span></div>` : "");
+  $("apKinds").querySelectorAll(".apitem").forEach(el => el.onclick = () => { AP.sel = el.dataset.id; apPaint(); });
 
-  const a = d.plan.find(x => x.name === AP.sel);
-  if (!a) { $("apTitle").textContent = "About it"; $("apFacts").innerHTML = ""; $("apPins").innerHTML = ""; return; }
-  const kind = d.kinds[a.kind], mine = chk.appendages[a.name];
-  $("apTitle").textContent = a.name;
-  $("apFacts").innerHTML = facts([
-    ["Kind", kind.title],
-    ["Gets on by", kind.how === "described" ? "a line on the card (no rebuild)" : "a firmware build with it compiled in"],
-    ["Power", kind.power],
-    ["In the robot's list", a.on ? "yes" : "no"],
-    ...Object.entries(a.opts).map(([k, v]) => [k, v]),
-  ]);
-  $("apPins").innerHTML = Object.entries(kind.pins).map(([role, what]) => {
-    const pin = a.pins[role];
-    const where = pin === undefined ? "" : d.free_pins[String(pin)] || "";
-    return `<tr><td>${escapeHtml(role)}</td>
-      <td class="num"><input type="number" min="0" max="48" value="${pin ?? ""}" data-role="${escapeHtml(role)}" class="appin"></td>
-      <td>${escapeHtml(where)}</td><td class="muted">${escapeHtml(what)}</td></tr>`;
-  }).join("");
-  $("apPins").querySelectorAll("input.appin").forEach(inp => inp.onchange = () => {
-    const pins = { ...a.pins };
-    if (inp.value === "") delete pins[inp.dataset.role]; else pins[inp.dataset.role] = Number(inp.value);
-    apSave(d.plan.map(x => x.name === a.name ? { ...x, pins } : x));
-  });
-  $("apProblems").textContent = mine.problems.join(" · ");
-  $("apProblems").className = "msg tiny" + (mine.problems.length ? " bad" : " ok");
-  if (!mine.problems.length) $("apProblems").textContent = a.on ? "Its pins are clear." : "Not in the robot's list, so it claims no pins.";
-  $("apCard").textContent = mine.card;
-
-  const r = d.robot, there = r.reported && (r.appendages || []).find(x => x.name === a.name);
-  $("apRobot").innerHTML = facts([["The robot", r.reported ? (there ? (there.ok ? "carries it" : `refused it: ${there.error || "no reason given"}`) : "doesn't list it") : r.why]]);
-  $("apTest").textContent = "Self-test: " + kind.test;
-  if (there && there.ok && a.kind === "flashlight") {
-    // level 1 to 100 and how long; every on ends by itself on the robot, so there is no "on until I say"
-    $("apActions").innerHTML = `
-      <label class="tiny">Level <input type="number" id="apLevel" class="appin" min="1" max="100" value="${AP.level}"></label>
-      <label class="tiny">Seconds <input type="number" id="apSecs" class="appin" min="1" max="600" value="${AP.secs}"></label>
-      <button class="btn" id="apOn">On</button><button class="btn" id="apOff">Off</button>`;
-    $("apLevel").onchange = () => { AP.level = Math.max(1, Math.min(100, Number($("apLevel").value) || 1)); };
-    $("apSecs").onchange = () => { AP.secs = Math.max(1, Math.min(600, Number($("apSecs").value) || 5)); };
-    $("apOn").onclick = () => { $("apLevel").onchange(); $("apSecs").onchange(); apAct(a.name, { action: "on", level: AP.level, ms: AP.secs * 1000 }); };
-    $("apOff").onclick = () => apAct(a.name, { action: "off" });
+  const u = apUnit(AP.sel);
+  if (AP.sel === "_other" || !u) {
+    $("apTitle").textContent = "Other parts";
+    $("apInfo").innerHTML = facts([["What they are", "Parts in a body's list that no unit here explains: added by hand, or by an older Soma."]]);
+    $("apWiresT").hidden = true;
   } else {
-    const whyNot = !kind.built ? "The firmware has no " + a.kind + " yet" : there ? "The robot refused it" : "The robot doesn't carry it: send it the list";
-    $("apActions").innerHTML = kind.actions.map(x =>
-      `<button class="btn" disabled title="${escapeHtml(whyNot)}">${escapeHtml(x)}</button>`).join("");
+    $("apTitle").innerHTML = `${escapeHtml(u.title)}`;
+    const kinds = d.kinds || {};
+    const acts = [...new Set(u.parts.flatMap(p => (kinds[p.kind] || {}).actions || []))];
+    const built = u.parts.length && u.parts.every(p => (kinds[p.kind] || {}).built);
+    $("apInfo").innerHTML = facts([
+      ["Plugs into", u.attach === "stack" ? "the stack, between the core and the body: no port, no pins" : `Port ${u.ports.join(" or ")}`],
+      ["Its parts", u.parts.length ? u.parts.map(p => partRole(p.name, p.kind)).join(" + ") : "none the firmware drives"],
+      ["Gives the robot", [...new Set([...(u.provides || []), ...u.parts.flatMap(p => p.provides || [])])].join(", ") || "—"],
+      ["Diagnostics", isFan(u) ? "speed and readings, on the driven body (the fan bench)" : acts.length ? (built ? acts.join(", ") : `${acts.join(", ")}, once the firmware has it`) : "none yet"],
+      ["Can be added", u.addable ? "yes" : u.why || "not yet"],
+    ]);
+    const ports = d.ports || {};
+    $("apWiresT").hidden = !u.parts.length;
+    $("apWires").innerHTML = u.parts.map(p => `<tr><td>${escapeHtml(p.name.replace("{name}", u.name))}</td>` +
+      `<td>${escapeHtml(partRole(p.name, p.kind))}</td><td>${escapeHtml(p.wire)}</td>` +
+      `<td class="num">${ports.A && ports.A[p.wire] != null ? "G" + ports.A[p.wire] : "—"}</td>` +
+      `<td class="num">${ports.B && ports.B[p.wire] != null ? "G" + ports.B[p.wire] : "—"}</td></tr>`).join("");
   }
-  $("apState").hidden = !there;
-  if (there) $("apState").textContent = JSON.stringify(there.state || there, null, 1);
+
+  // Installed on: every body with one, and where. The fan isn't in any robot's list yet: the bench card reaches
+  // it on the driven body, so that's its row.
+  let rows = apInstalled(AP.sel);
+  const driven = AP.bodies.find(b => b.driven);
+  const fanRow = isFan(u) && driven;
+  $("apOn").innerHTML = rows.map(({ b, x }, i) => `<tr>
+      <td>${escapeHtml(b.name || "the robot")}${b.driven ? ' <span class="muted tiny">driven</span>' : ""}</td>
+      <td>${escapeHtml(x.name)}</td><td>${escapeHtml(x.where || "—")}</td>
+      <td class="${x.ok ? (x.planned ? "muted" : "") : "bad"}" title="${escapeHtml(unitWhy(x))}">${unitMark(x)} ${x.ok ? (x.planned ? "not sent yet" : "working") : "refused"}</td>
+      <td class="acts"><button class="btn danger small" onclick="apTakeOff(${i})">Take off</button>
+        <button class="btn small" onclick="apDiag(${i})">Diagnostics</button></td></tr>`).join("") +
+    (fanRow ? `<tr><td>${escapeHtml(driven.name)} <span class="muted tiny">driven</span></td><td>fan</td><td>the stack, 0x18</td>
+      <td class="muted" title="The robot's list can't hold a fan until the firmware has its i2c kind; the bench card talks to it directly.">○ not in its list</td>
+      <td class="acts"><button class="btn small" onclick="apDiag(-1)">Diagnostics</button></td></tr>` : "");
+  if (!rows.length && !fanRow) {
+    $("apOn").innerHTML = `<tr><td colspan="5" class="muted tiny">${escapeHtml(u && u.why && !u.addable && !isFan(u) ? u.why : "Not on any body yet.")}</td></tr>`;
+  }
+  AP.rows = rows;
+  // Bodies with this unit whose list here isn't what their robot carries: say so, and offer Send (blocked by pin
+  // problems). Only those with this unit, so the note sits under the thing it's about.
+  const here = new Set(rows.map(r => r.b.name));
+  $("apSync").innerHTML = AP.bodies.filter(b => here.has(b.name) || AP.sel === "_other").map(b => {
+    const x = AP.per[b.name];
+    if (!x || x.error) return "";
+    const ticked = x.plan.filter(a => a.on).map(a => a.name).sort().join(", ");
+    const carried = x.robot.reported ? (x.robot.appendages || []).map(a => a.name).sort().join(", ") : null;
+    if (carried === null || carried === ticked) return "";
+    const bad = x.check.problems;
+    return `<div class="sync"><span>${escapeHtml(b.name || "the robot")}'s list has changes the robot hasn't got.</span>` +
+      (bad.length ? ` <span class="bad tiny">${escapeHtml(bad.join(" · "))}</span>` : "") +
+      `<span class="spacer"></span><button class="btn primary small" ${bad.length ? 'disabled title="Fix the pin problems first"' : ""} ` +
+      `onclick="apApply('${escapeHtml(b.name)}')">Send to ${escapeHtml(b.name || "the robot")}</button></div>`;
+  }).join("");
+  $("apPutBtn").disabled = !(u && u.addable);
+  $("apPutBtn").title = u && !u.addable ? (u.why || "This one can't be added") : "";
+  if (AP.diag && $("apDiagModal").classList.contains("open")) apDiagPaint();
+}
+
+// Take a unit off a body's list here. The robot keeps it until that body gets a Send.
+async function apTakeOff(i) {
+  const { b, x } = AP.rows[i];
+  const d = AP.per[b.name];
+  await apSave(b.name, d.plan.filter(a => !x.parts.includes(a.name)));
+  say("apMsg", `${x.short} is off ${b.name || "the robot"}'s list here. Send it to the robot to take it off there too.`);
+}
+async function apSave(body, plan) {
+  try {
+    AP.per[body] = await (await call(`/appendages${apQ(body)}`, { method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ appendages: plan }) })).json();
+  } catch (e) { say("apMsg", e.message, true); }
+  apPaint();
+}
+
+// A body's list becomes the robot's whole list, and it restarts to read it.
+async function apApply(body) {
+  body = body ?? (AP.put && AP.put.body) ?? "";
+  if (!confirm(`Send the list to ${body || "the robot"}? It becomes the robot's whole list, and it restarts to read it, which takes about a minute.`)) return;
+  try {
+    const ans = await (await call(`/appendages/apply${apQ(body)}`, { method: "POST" })).json();
+    const names = Object.keys(ans.sent);
+    const text = `Sent ${names.length ? names.join(", ") : "an empty list"} to ${body || "the robot"}. It's restarting; look again in a minute.`;
+    say("apMsg", text);
+    if ($("apPutModal").classList.contains("open")) say("apPutMsg", text);
+  } catch (e) { say($("apPutModal").classList.contains("open") ? "apPutMsg" : "apMsg", e.message, true); }
+}
+
+// ── One appendage on one body: its actions, its state, and the robot's log lines that name it ──
+function apDiag(i) {
+  AP.diag = i < 0 ? { fan: true, body: (AP.bodies.find(b => b.driven) || {}).name || "" } : { body: AP.rows[i].b.name, x: AP.rows[i].x };
+  say("adMsg", "");
+  const names = AP.diag.fan ? ["fan", "0x18", "i2c"] : AP.diag.x.parts;
+  AP.log = makeLog($("adLog"), {
+    title: () => `${AP.diag.fan ? "fan" : AP.diag.x.name} on ${AP.diag.body || "the robot"}`,
+    note: "The lines of the robot's own log that name it. The whole log is the Logs button on its card, on Status.",
+    empty: "(nothing in the robot's recent log names it)",
+    fetch: n => robotLog(AP.diag.body || "driven", n, line => names.some(w => line.toLowerCase().includes(w.toLowerCase()))),
+  });
+  apDiagPaint();
+  modalOpen("apDiagModal");
+  AP.log.load();
+  if (AP.diag.fan) fanRead();
+}
+function apDiagPaint() {
+  const g = AP.diag, body = g.body || "the robot";
+  if (g.fan) {
+    $("adTitle").textContent = `Fan on ${body}`;
+    $("adFacts").innerHTML = facts([["Reached by", "the robot's I2C bench route, at 0x18"], ["Running", "…"]]);
+    $("adActions").innerHTML = `<p class="tiny warn">It stays at whatever you set until you set it again: no timer yet, no night ceiling.
+        ${tip("M5 Module Fan v1.1, driven straight through the robot's I2C bench route until the firmware's i2c kind is built. It can reach the fan's on/off, speed and readings, nothing else.")}</p>
+      <div class="bar"><label class="tiny">Speed <input type="range" id="fanSpeed" min="0" max="100" step="5" value="20"></label>
+        <span class="tiny" id="fanSpeedText">20%</span><span class="spacer"></span>
+        <button class="btn" id="fanRead">Read</button><button class="btn" id="fanStop">Stop</button><button class="btn primary" id="fanSet">Set</button></div>
+      <div class="facts" id="fanFacts"></div>`;
+    $("adState").hidden = true;
+    $("fanSpeed").oninput = () => { $("fanSpeedText").textContent = $("fanSpeed").value + "%"; };
+    $("fanSet").onclick = () => fanSet(Number($("fanSpeed").value));
+    $("fanStop").onclick = () => fanSet(0);
+    $("fanRead").onclick = fanRead;
+    return;
+  }
+  const d = AP.per[g.body], kinds = (d && d.kinds) || {};
+  const x = (d && unitsOf(d).find(y => y.unit === g.x.unit && y.name === g.x.name)) || g.x;
+  g.x = x;
+  $("adTitle").textContent = `${unitLabel(x)} on ${body}`;
+  const said = d && d.robot.reported ? d.robot.appendages || [] : null;
+  const parts = x.parts.map(n => ({ n, a: d.plan.find(p => p.name === n), there: said && said.find(p => p.name === n) }));
+  $("adFacts").innerHTML = facts([
+    ...parts.map(({ n, there }) => [n, !said ? d.robot.why : there ? (there.ok ? "the robot carries it" : `refused: ${there.error || "no reason given"}`) : "not on the robot yet: Send it"]),
+    ["Self-test", [...new Set(parts.map(({ a, there }) => (kinds[(a || there || {}).kind] || {}).test).filter(Boolean))].join(" ") || "—"],
+  ]);
+  // A flashlight that's working gets its own controls: level 1 to 100 and how long. Every on ends by itself on the
+  // robot, so there is no "on until I say". Anything else shows its actions, greyed, with why not.
+  $("adActions").innerHTML = parts.map(({ n, a, there }) => {
+    const kind = kinds[(a || there || {}).kind] || { actions: [] };
+    if (there && there.ok && (a || there).kind === "flashlight") {
+      return `<div class="bar" data-part="${escapeHtml(n)}"><b class="tiny">${escapeHtml(n)}</b>
+        <label class="tiny">Level <input type="number" class="appin" data-k="level" min="1" max="100" value="${AP.level}"></label>
+        <label class="tiny">Seconds <input type="number" class="appin" data-k="secs" min="1" max="600" value="${AP.secs}"></label>
+        <span class="spacer"></span><button class="btn" data-a="off">Off</button><button class="btn primary" data-a="on">On</button></div>`;
+    }
+    const whyNot = !kind.built ? `The firmware has no ${(a || there || {}).kind} yet` : there ? "The robot refused it" : "The robot doesn't carry it: send it the list";
+    return kind.actions.length ? `<div class="bar"><b class="tiny">${escapeHtml(n)}</b><span class="spacer"></span>` +
+      kind.actions.map(k => `<button class="btn" disabled title="${escapeHtml(whyNot)}">${escapeHtml(k)}</button>`).join("") + "</div>" : "";
+  }).join("");
+  $("adActions").querySelectorAll(".bar[data-part]").forEach(row => {
+    const v = k => row.querySelector(`[data-k="${k}"]`);
+    const read = () => {
+      AP.level = Math.max(1, Math.min(100, Number(v("level").value) || 1));
+      AP.secs = Math.max(1, Math.min(600, Number(v("secs").value) || 5));
+    };
+    row.querySelector('[data-a="on"]').onclick = () => { read(); apAct(row.dataset.part, { action: "on", level: AP.level, ms: AP.secs * 1000 }); };
+    row.querySelector('[data-a="off"]').onclick = () => apAct(row.dataset.part, { action: "off" });
+  });
+  const states = parts.filter(p => p.there).map(p => ({ [p.n]: p.there.state || p.there }));
+  $("adState").hidden = !states.length;
+  if (states.length) $("adState").textContent = JSON.stringify(Object.assign({}, ...states), null, 1);
 }
 // One of an appendage's own actions, passed through to the robot. Its answer is its new state.
-async function apAct(name, body) {
+async function apAct(name, payload) {
+  const body = AP.diag.body;
   try {
-    const ans = await (await call(`/appendages/${encodeURIComponent(name)}${apQ()}`, { method: "POST",
-      headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).json();
-    const there = ((AP.data.robot || {}).appendages || []).find(x => x.name === name);
+    const ans = await (await call(`/appendages/${encodeURIComponent(name)}${apQ(body)}`, { method: "POST",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) })).json();
+    const there = ((AP.per[body].robot || {}).appendages || []).find(x => x.name === name);
     if (there && ans.state) there.state = ans.state;
-    say("apActMsg", body.action === "off" ? "Off." : `On at level ${ans.state.level}${ans.state.asked ? ` (asked ${ans.state.asked}; the night ceiling held it)` : ""}, ${ans.state.lightPercent ?? ans.state.onPercent}% of torch's light.`);
+    say("adMsg", payload.action === "off" ? "Off." : `On at level ${ans.state.level}${ans.state.asked ? ` (asked ${ans.state.asked}; the night ceiling held it)` : ""}, ${ans.state.lightPercent ?? ans.state.onPercent}% of torch's light.`);
   } catch (e) {
     let text = e.message;
     try { text = JSON.parse(text).error || text; } catch (_) { /* plain text already */ }
-    say("apActMsg", text, true);
+    say("adMsg", text, true);
   }
-  apPaint();
+  apDiagPaint();
 }
-// The fan on the bench: /bench/fan names its registers itself, so this card can't reach anything else.
+// The fan on the bench: /bench/fan names its registers itself, so this can't reach anything else on the bus.
 function fanShow(s) {
-  $("fanFacts").innerHTML = facts([["Running", s.enabled && s.speed > 0 ? `yes, at ${s.speed}%` : "no"],
-    ["Speed read back", `${s.rpm.toLocaleString()} RPM`], ["Drive", s.pwmHz ? `${s.pwmHz / 1000} kHz` : "unknown"]]);
+  if (!$("fanFacts")) return;
+  $("adFacts").innerHTML = facts([["Reached by", "the robot's I2C bench route, at 0x18"],
+    ["Running", s.enabled && s.speed > 0 ? `yes, at ${s.speed}%` : "no"]]);
+  $("fanFacts").innerHTML = facts([["Speed read back", `${s.rpm.toLocaleString()} RPM`], ["Drive", s.pwmHz ? `${s.pwmHz / 1000} kHz` : "unknown"]]);
 }
 async function fanRead() {
-  try { fanShow(await getJson("/bench/fan")); say("fanMsg", ""); }
-  catch (e) { say("fanMsg", why(e), true); }
+  try { fanShow(await getJson("/bench/fan")); say("adMsg", ""); }
+  catch (e) { say("adMsg", why(e), true); }
 }
 async function fanSet(speed) {
   try {
     const s = await (await call("/bench/fan", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ speed }) })).json();
     fanShow(s);
-    say("fanMsg", speed ? `Set to ${speed}%. The RPM settles in a second or two: Read again.` : "Stopped.");
-  } catch (e) { say("fanMsg", why(e), true); }
+    say("adMsg", speed ? `Set to ${speed}%. The RPM settles in a second or two: Read again.` : "Stopped.");
+  } catch (e) { say("adMsg", why(e), true); }
 }
-$("fanSpeed").oninput = () => { $("fanSpeedText").textContent = $("fanSpeed").value + "%"; };
-$("fanSet").onclick = () => fanSet(Number($("fanSpeed").value));
-$("fanStop").onclick = () => fanSet(0);
-$("fanRead").onclick = fanRead;
 
-// The ticked appendages become the robot's whole list, and it restarts to read it.
-async function apApply() {
-  if (!confirm(`Save the ticked appendages on ${AP.body || "the robot"}? It restarts to read the list, which takes about a minute.`)) return;
+// ── ＋ Put it on a body: a unit, the port it's in, a name; then Send. Port C is never offered (the LLM module's
+// serial link), and a list with pin problems can't be sent. ──
+function apPutOpen() {
+  const first = AP.bodies.find(b => b.driven) || AP.bodies[0] || { name: "" };
+  AP.put = { body: (AP.put && AP.bodies.some(b => b.name === AP.put.body)) ? AP.put.body : first.name };
+  $("apPutBody").innerHTML = AP.bodies.map(b => `<option value="${escapeHtml(b.name)}">${escapeHtml(b.name || "the robot")}` +
+    `${b.driven ? " (driven)" : ""}${b.bench ? " (bench)" : ""}</option>`).join("");
+  $("apPutBody").value = AP.put.body;
+  const cat = (AP.data && AP.data.catalogue) || {};
+  $("apUnit").innerHTML = Object.entries(cat).map(([id, u]) =>
+    `<option value="${escapeHtml(id)}"${u.addable ? "" : " disabled"}>${escapeHtml(shortTitle(u.title))}${u.addable ? "" : " — " + escapeHtml(u.why || "not addable")}</option>`).join("");
+  const firstOk = Object.entries(cat).find(([, u]) => u.addable);
+  $("apUnit").value = cat[AP.sel] && cat[AP.sel].addable ? AP.sel : firstOk ? firstOk[0] : "";
+  $("apUnitName").value = "";
+  $("apPutTitle").textContent = "Put it on a body";
+  say("apPutMsg", ""); apPutUnitPaint(); apPutBodyPaint();
+  modalOpen("apPutModal");
+}
+function apPutUnitPaint() {
+  const u = apUnit($("apUnit").value);
+  $("apPort").innerHTML = (u ? u.ports : []).filter(p => p !== "C").map(p => `<option>${escapeHtml(p)}</option>`).join("");
+  $("apUnitName").placeholder = u ? `${u.name} (its parts: ${u.parts.map(x => x.name.replace("{name}", u.name)).join(", ")})` : "";
+}
+function apPutBodyPaint() {
+  AP.put.body = $("apPutBody").value;
+  const d = AP.per[AP.put.body];
+  if (!d || d.error) { $("apPutPlan").innerHTML = ""; say("apPutProblems", (d && d.error) || "", true); $("apApply").disabled = true; return; }
+  const units = unitsOf(d);
+  $("apPutPlan").innerHTML = facts([["Its list", units.map(x => `${unitMark(x)} ${unitLabel(x)}`).join(" · ") || "nothing yet"],
+    ["Free pins", `${d.check.budget.used} of ${d.check.budget.free} used`]]);
+  const bad = d.check.problems;
+  say("apPutProblems", bad.length ? bad.join(" · ") : "Its pins are clear.", !!bad.length);
+  $("apApply").disabled = !d.robot.reported || !!bad.length;
+  $("apApply").title = !d.robot.reported ? d.robot.why : bad.length ? "Fix the pin problems first" : "";
+  $("apApply").textContent = `Send to ${AP.put.body || "the robot"}`;
+}
+async function apAddUnit() {
+  const body = AP.put.body, unit = $("apUnit").value, port = $("apPort").value, name = $("apUnitName").value.trim();
   try {
-    const ans = await (await call(`/appendages/apply${apQ()}`, { method: "POST" })).json();
-    const names = Object.keys(ans.sent);
-    say("apMsg", `Sent ${names.length ? names.join(", ") : "an empty list"}. The robot is restarting; open this tab again in a minute.`);
-  } catch (e) { say("apMsg", e.message, true); }
+    AP.per[body] = await (await post(`/appendages/catalogue${apQ(body)}`, { unit, port, name })).json();
+    say("apPutMsg", `Added to ${body || "the robot"}'s list on Port ${port}. Nothing reaches the robot until you Send.`);
+    $("apUnitName").value = "";
+    apPutBodyPaint(); apPaint();
+  } catch (e) { say("apPutMsg", e.message, true); }
 }
 
-// ── Bodies (docs/bodies.md): the robots this box knows, and who is wearing each ──
-const BD = { data: null };
+// ── Bodies (docs/bodies.md): the table behind Status. Add, remove, wipe; the rest is on each card. ──
 
-async function bodiesOpen() {
-  try { BD.data = await getJson("/bodies"); say("bdMsg", ""); } catch (e) { say("bdMsg", e.message, true); return; }
-  bodiesDraw();
-  usbLook();
+// ＋ Add a body: USB first, the SD card way behind a link.
+function addOpen() { addSd(false); say("usbMsg", ""); say("bdCardMsg", ""); modalOpen("addModal"); usbLook(); }
+function addSd(on) {
+  $("addUsb").hidden = on; $("addSd").hidden = !on;
+  if (on) addCardList();
+  return false;
+}
+function addCardList(pick) {
+  $("bdCardFor").innerHTML = ST.list.filter(b => !b.driven).map(b => `<option>${escapeHtml(b.name)}</option>`).join("") ||
+    "<option disabled>add a body first</option>";
+  if (pick) $("bdCardFor").value = pick;
 }
 
 // ── A new robot over USB (seren_soma/usb.py) ──
@@ -1223,7 +1837,7 @@ async function usbLook() {
     $("usbPorts").innerHTML += `<p class="muted tiny">Before a first flash, this Soma needs the base images: ${escapeHtml(u.base.missing.join(", "))}.</p>`;
   }
   usbJob(u.job);
-  if (document.querySelector('[data-tab="bodies"].active') || (u.job && u.job.state === "writing")) {
+  if ($("addModal").classList.contains("open") || (u.job && u.job.state === "writing")) {
     USB.timer = setTimeout(usbLook, u.job && u.job.state === "writing" ? 1000 : 4000);
   }
 }
@@ -1232,7 +1846,7 @@ function usbJob(job) {
   if (!job) { $("usbJob").innerHTML = ""; return; }
   const pct = Math.round(job.percent);
   const what = job.state === "writing" ? `Writing ${escapeHtml(job.body)} on ${escapeHtml(job.port)}: ${pct}%`
-             : job.state === "done" ? `${escapeHtml(job.body)} is written. It's rebooting, joining the Wi-Fi and checking in; watch for it in the table above.`
+             : job.state === "done" ? `${escapeHtml(job.body)} is written. It's rebooting, joining the Wi-Fi and checking in; watch for it on Status.`
              : `It stopped: ${escapeHtml(job.error || "unknown")}`;
   $("usbJob").innerHTML = `<div class="tiny">${what}</div><progress max="100" value="${pct}" style="width:100%"></progress>`;
   if (job.state === "done") bodiesRefreshSoon();
@@ -1241,13 +1855,18 @@ function usbJob(job) {
 let _bdRefresh = null;
 function bodiesRefreshSoon() {
   clearTimeout(_bdRefresh);
-  _bdRefresh = setTimeout(async () => { try { BD.data = await getJson("/bodies"); bodiesDraw(); } catch (e) { /* quiet */ } }, 5000);
+  _bdRefresh = setTimeout(() => { statusOpen().catch(() => {}); }, 5000);
 }
+
+// The two USB calls, shared by ＋ Add a body and the Firmware tab's Install: read a robot (writes nothing), and set
+// one up (wipes it). Each form keeps its own fields and every one of its own safety ticks.
+const usbProbeCall = async port => (await post("/usb/probe", { port })).json();
+const usbSetupCall = async body => (await post("/usb/setup", body)).json();
 
 async function usbProbe(port) {
   say("usbMsg", `Reading ${port}; nothing is written...`);
   try {
-    const p = await (await post("/usb/probe", { port })).json();
+    const p = await usbProbeCall(port);
     USB.port = port;
     $("usbChip").innerHTML = [["Chip", p.chip], ["Flash", p.flash_mb ? p.flash_mb + " MB" : "?"],
                               ["PSRAM", p.psram_mb ? p.psram_mb + " MB" : "not reported"], ["MAC", p.mac]]
@@ -1265,94 +1884,46 @@ async function usbSetup() {
   const name = $("usbName").value.trim();
   if (!confirm(`Set up the robot on ${USB.port} as ${name}? Everything on it is wiped and replaced. Leave it plugged in until it says it's done.`)) return;
   try {
-    const r = await (await post("/usb/setup", { port: USB.port, name, bench: $("usbBench").checked,
+    const r = await usbSetupCall({ port: USB.port, name, bench: $("usbBench").checked,
       wifi: { ssid: $("usbSsid").value.trim(), password: $("usbPass").value },
-      sure: $("usbSure").checked, rewipe: $("usbRewipe").checked })).json();
+      sure: $("usbSure").checked, rewipe: $("usbRewipe").checked });
     $("usbPass").value = ""; $("usbForm").hidden = true;
     say("usbMsg", `Writing firmware ${r.firmware} to ${r.body}. Leave it plugged in.`);
     usbJob(r.job); usbLook();
   } catch (e) { say("usbMsg", e.message, true); }
 }
 
-function bodiesDraw() {
-  const d = BD.data, when = t => t ? new Date(t * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "never";
-  // One row a body, as Chad drew it (1 Dec 2026): name (double-click renames), occupant, address, MAC, status;
-  // bench and driven; get status; remove. Its step, last check-in and any error fold out under it.
-  const rows = d.bodies.map(b => `<div class="card"><div class="bdrow">
-      <span class="name" title="double-click to rename" ondblclick="bodiesRename('${b.name}')">${escapeHtml(b.name)}</span>
-      <span class="tiny" title="click to change who wears it" style="cursor:pointer" onclick="bodiesOccupy('${b.name}')">${b.vacant ? '<span class="muted">vacant</span>' : escapeHtml(b.occupant)}</span>
-      <span class="tiny">${escapeHtml(b.url ? b.url.replace(/^https?:\/\//, "").replace(/:8080$/, "") : "no address yet")}</span>
-      <span class="tiny muted">${escapeHtml(b.mac || "no MAC yet")}</span>
-      <span class="flags tiny">
-        <label><input type="checkbox" ${b.bench ? "checked" : ""} onchange="bodiesBench('${b.name}', this.checked)"> bench</label>
-        <label><input type="checkbox" ${b.driven ? "checked disabled" : ""} onchange="this.checked && bodiesDrive('${b.name}')"> driven</label>
-      </span>
-      <span class="row">
-        ${b.url ? `<button class="btn" onclick="bodiesStatus('${b.name}')">Get status</button>` : ""}
-        ${b.driven ? "" : `<button class="btn" onclick="bodiesRemove('${b.name}')">✖ Remove</button>`}
-      </span></div>
-      <details><summary class="tiny muted">${escapeHtml(b.step)}</summary>
-        <div class="facts tiny"><span>Last check-in</span><b>${escapeHtml(when(b.seen))}</b><span>Added</span><b>${escapeHtml(when(b.added))}</b></div>
-        <div class="msg tiny" id="bdMsg-${escapeHtml(b.name)}"></div></details></div>`).join("");
-  $("bdTable").innerHTML = (rows || '<p class="muted tiny">No bodies yet: plug one in below.</p>') +
-    `<p class="muted tiny">${escapeHtml(d.note)}</p>`;
-  $("bdCardFor").innerHTML = d.bodies.filter(b => !b.driven).map(b => `<option>${escapeHtml(b.name)}</option>`).join("") ||
-    "<option disabled>add a body first</option>";
-}
-
-async function bodiesChange(name, change, done) {
-  try { BD.data = await (await post(`/bodies/${encodeURIComponent(name)}`, change)).json(); bodiesDraw(); say("bdMsg", done); }
-  catch (e) { say("bdMsg", e.message, true); }
-}
-function bodiesOccupy(name) {
-  const who = prompt(`Who wears ${name}? A mind's name (wren), or leave it empty to leave it vacant.`, "wren");
-  if (who === null) return;
-  bodiesChange(name, { occupant: who.trim() || null }, who.trim() ? `${who.trim()} is in ${name}.` : `${name} is vacant.`);
-}
-function bodiesBench(name, bench) { bodiesChange(name, { bench }, `${name} is ${bench ? "a bench body" : "not a bench body"}.`); }
-function bodiesRename(name) {
-  const to = prompt(`Rename ${name} to:`, name);
-  if (to && to.trim() !== name) bodiesChange(name, { rename: to.trim() }, `${name} is ${to.trim()} now.`);
-}
-function bodiesDrive(name) {
-  if (!confirm(`Make ${name} the robot Soma talks to? Its token becomes Soma's robot token, and the one driven now ` +
-               "keeps its own as a listed body. Anything holding the old robot token directly needs it again.")) return;
-  bodiesChange(name, { driven: true }, `${name} is the driven body now.`);
-}
 async function bodiesWipe() {
   const typed = prompt("This forgets every body and every body's token. Firmware and base images stay. " +
                        'Type "wipe every body" to go ahead.');
   if (typed === null) return;
   try {
-    BD.data = await (await call("/bodies", { method: "DELETE", headers: { "Content-Type": "application/json" },
-                                             body: JSON.stringify({ confirm: typed.trim() }) })).json();
-    bodiesDraw(); say("bdMsg", "Every body is forgotten. Plug each head in and set it up again, then make one driven.");
+    await call("/bodies", { method: "DELETE", headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ confirm: typed.trim() }) });
+    ST.info = {}; ST.pending = {}; ST.msg = {};
+    say("bdMsg", "Every body is forgotten. Plug each head in and set it up again, then make one driven.");
   } catch (e) { say("bdMsg", e.message, true); }
+  statusOpen();
 }
 async function bodiesRemove(name) {
   if (!confirm(`Take ${name} off the list? Its token goes too, so its card stops working here.`)) return;
-  try { BD.data = await (await call(`/bodies/${encodeURIComponent(name)}`, { method: "DELETE" })).json(); bodiesDraw(); say("bdMsg", `${name} is off the list.`); }
-  catch (e) { say("bdMsg", e.message, true); }
-}
-async function bodiesStatus(name) {
-  // The answer, or the error, goes in that body's own fold-out, opened (Chad's drawing: "status info if errors here").
-  const id = `bdMsg-${name}`, box = $(id);
-  if (box) box.closest("details").open = true;
-  say(id, `Asking ${name}...`);
   try {
-    const s = await getJson(`/bodies/${encodeURIComponent(name)}/status`);
-    say(id, `Firmware ${s.firmware || "?"}, up ${Math.round((s.uptimeMs || 0) / 60000)} min, battery ${s.batteryLevel ?? "?"}%` +
-            `${s.charging ? ", charging" : ""}, ${Math.round((s.freeInternalHeap || 0) / 1024)} KB free inside.`);
-  } catch (e) { say(id, e.message, true); }
+    await call(stUrl(name), { method: "DELETE" });
+    delete ST.info[name]; delete ST.pending[name]; delete ST.msg[name];
+    say("bdMsg", `${name} is off the list.`);
+  } catch (e) { ST.msg[name] = { text: e.message, bad: true }; }
+  statusOpen();
 }
 async function bodiesAdd() {
   const name = $("bdName").value.trim(), occupant = $("bdOccupant").value.trim() || null;
   try {
-    BD.data = await (await post("/bodies", { name, bench: $("bdBench").checked, occupant })).json();
-    bodiesDraw(); $("bdName").value = ""; $("bdOccupant").value = ""; $("bdBench").checked = false;
-    $("bdCardFor").value = name;
-    say("bdMsg", `${name} is listed with a token of its own. Next: its card, below.`);
-  } catch (e) { say("bdMsg", e.message, true); }
+    const d = await (await post("/bodies", { name, bench: $("bdBench").checked, occupant })).json();
+    ST.list = d.bodies;
+    $("bdName").value = ""; $("bdOccupant").value = ""; $("bdBench").checked = false;
+    addCardList(name);
+    say("bdCardMsg", `${name} is listed with a token of its own. Next: its card.`);
+    statusOpen();
+  } catch (e) { say("bdCardMsg", e.message, true); }
 }
 async function bodiesCard() {
   const name = $("bdCardFor").value, keys = {};
@@ -1363,7 +1934,7 @@ async function bodiesCard() {
                             { href: URL.createObjectURL(new Blob([text], { type: "text/yaml" })), download: "soma.yaml" });
     document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     $("bdPass").value = "";
-    say("bdCardMsg", `Downloaded ${name}'s soma.yaml. Copy it to the root of that robot's microSD and boot it. ` +
+    say("bdCardMsg", `Downloaded ${name}'s soma.yaml. Copy it to the root of that robot's SD card and boot it. ` +
                      "It holds that robot's token, so don't leave it lying around.");
   } catch (e) { say("bdCardMsg", e.message, true); }
 }

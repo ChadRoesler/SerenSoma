@@ -1,100 +1,98 @@
+<!-- Status: one fold-out card per body, as Chad drew it (docs/ui/status.txt). The Bodies tab folded into it. -->
 <section class="view" id="status">
   <div id="stBodies"><p class="muted tiny">Looking…</p></div>
+  <button class="stadd" onclick="addOpen()">＋ Add a body</button>
+  <div class="msg tiny" id="bdMsg"></div>
   <details class="card">
-    <summary>This box: Soma itself</summary>
+    <summary>This box: Soma itself
+      <span class="info" role="button" tabindex="0" aria-label="What's this?" data-tip="This page sets up the bodies: each robot, its firmware, its parts, and its log for whoever's helping. Diagnostics is the stock StackChan as it is; Appendages are what's plugged in on top. Faces, and what a touch means, are SerenPsycheion's."></span></summary>
     <div id="facts" class="facts muted">Looking…</div>
-    <p class="muted tiny">This page builds the bodies: setting each robot up, its firmware, its parts and its log for
-      whoever's helping. Diagnostics is the stock StackChan as it is. Appendages are what's plugged in on top of it.
-      Its faces, and what a touch means to it, are SerenPsycheion's.</p>
+    <div class="row">
+      <button class="btn danger" onclick="bodiesWipe()">Wipe every body…</button>
+      <span class="muted tiny">Forgets every body and its token. Each robot has to be set up again.</span>
+    </div>
   </details>
 </section>
 
+<!-- Logs: this box's own log, in the one log panel the body cards share (docs/ui/logs.txt) -->
 <section class="view" id="logs">
   <div class="card">
-    <h3>Log</h3>
-    <div class="row">
-      <button class="btn primary" onclick="copyLogs()">Copy for help</button>
-      <button class="btn" onclick="loadLogs()">Refresh</button>
-      <label class="muted tiny">Last <select id="logLines" onchange="loadLogs()"><option>100</option><option selected>200</option><option>500</option><option>2000</option></select> lines</label>
-      <span id="copyMsg" class="muted tiny"></span>
+    <div class="dgtop logsrc">
+      <span class="fwlab">Log of</span>
+      <select id="logSource" onchange="loadLogs()"><option value="">Soma (this box)</option></select>
     </div>
-    <p class="muted tiny">What you say to it never leaves this page: each thing it heard shows as how many words, and
-      a token as &lt;token&gt;. Paste what you copy anywhere you like.</p>
-    <pre id="logText" class="log">…</pre>
+    <div id="logPanel"></div>
   </div>
 </section>
 
 
 
+<!-- Firmware, as Chad drew it (docs/ui/firmware.txt): where releases come from, a build of your own, and the list.
+     Install opens the Install modal, which says where it goes. -->
 <section class="view" id="firmware">
   <div class="card">
-    <h3>Firmware</h3>
-    <div class="facts" id="fwFacts"></div>
-    <div class="facts" id="fwBodies"></div>
-    <label class="field"><span>Install on</span><select id="fwBody"></select></label>
-    <p class="muted tiny">Fetch a release (checked against its SHA256SUMS) or stage a build of your own
-      (<code>stack-chan.bin</code>), then install it: the robot is offered it once, on its next check-in, shows its
-      progress, and reboots into it. If the new one can't check in, it goes back to the old one on the next reboot.</p>
-    <div class="row">
-      <label class="field"><span>Releases from</span><input id="fwRepo" maxlength="140" placeholder="owner/name on GitHub"></label>
-      <button class="btn" onclick="fwRepoSave()">Use it</button>
-      <button class="btn" id="fwFetch">Fetch the latest release</button>
+    <div class="fwsrc">
+      <span class="fwlab">Releases from <span class="info" role="button" tabindex="0" aria-label="What's this?" data-tip="A GitHub repo, owner/name. Fetch Latest downloads its newest release and checks it against the release's SHA256SUMS. Empty the box to go back to the one in Soma's config."></span></span>
+      <input id="fwRepo" maxlength="140" placeholder="owner/name on GitHub" onchange="fwRepoSave()">
+      <button class="btn primary" id="fwFetch">Fetch Latest</button>
     </div>
-    <div class="row">
-      <span class="tiny">or a build of your own</span>
+    <div class="fwsrc">
+      <span class="fwlab">Upload a build <span class="info" role="button" tabindex="0" aria-label="What's this?" data-tip="A firmware you built yourself: the app image, stack-chan.bin. Give it a version so you can tell it apart, like 0.2.0-mine. A version with dev in it counts as a dev build."></span></span>
       <input type="file" id="fwFile" accept=".bin">
       <input id="fwVersion" maxlength="32" placeholder="its version, e.g. 0.2.0-mine">
-      <button class="btn" id="fwUpload">Stage it</button>
+      <button class="btn" id="fwUpload">Upload</button>
     </div>
-    <table class="staged"><thead><tr><th>Staged</th><th>From</th><th>Size</th><th class="num">Staged at</th><th></th></tr></thead>
+    <table class="staged fwtable"><thead><tr><th>Version</th><th>From</th><th class="num">Size</th><th class="num">Date</th><th></th></tr></thead>
       <tbody id="fwRows"></tbody></table>
     <details id="fwOlder" hidden>
-      <summary>Previous versions (<span id="fwOlderCount">0</span>)</summary>
-      <table class="staged"><tbody id="fwOldRows"></tbody></table>
+      <summary>Previous releases (<span id="fwOlderCount">0</span>) <span class="info" role="button" tabindex="0" aria-label="What's this?" data-tip="Nothing leaves this list by itself: a firmware stays here until you remove it."></span></summary>
+      <table class="staged fwtable"><tbody id="fwOldRows"></tbody></table>
     </details>
-    <p class="muted tiny">Nothing leaves this list by itself: an image stays until you remove it.</p>
     <div class="msg tiny" id="fwMsg"></div>
   </div>
 </section>
 
+<!-- Diagnostics, as Chad drew it (docs/ui/diagnostics.txt): pick a body, pick a part of it; the stock StackChan as
+     it is. "Rather than boxes, separate with lines": the sections in the pane are divided by rules, not cards. -->
 <section class="view" id="diagnostics">
-<nav class="subtabs">
+<div class="dgtop">
+  <span class="fwlab">Body <span class="info" role="button" tabindex="0" aria-label="What's this?" data-tip="Which robot these talk to. One that isn't answering can't be picked."></span></span>
+  <select id="dgBody" onchange="dgPick(this.value)"></select>
+  <span class="muted tiny" id="dgWho"></span>
+</div>
+<div class="dggrid">
+<nav class="subtabs dgnav">
   <button class="subtab" data-sub="voice" onclick="showSub('voice')">Voice</button>
   <button class="subtab" data-sub="servos" onclick="showSub('servos')">Servos</button>
   <button class="subtab" data-sub="lights" onclick="showSub('lights')">Lights</button>
   <button class="subtab" data-sub="touch" onclick="showSub('touch')">Touch</button>
   <button class="subtab" data-sub="power" onclick="showSub('power')">Power</button>
 </nav>
+<div class="dgpane card">
+<p class="dgnote tiny" id="dgNote" hidden></p>
 
 <div class="subview" id="touch">
   <div class="card">
-    <h3>The touch chip, live</h3>
+    <h3>The touch chip, live <span class="info" role="button" tabindex="0" aria-label="What's this?" data-tip="The head has three pads in a line, back to front, on the chip&#x27;s channels 1 to 3; the board&#x27;s drawing shows nothing on the other nine. Each pad reads 0 to 3. The cells are the chip asked right now; the strip is the robot&#x27;s own record of the last 20 seconds, a reading every 50 ms while something touches, so a tap too quick for the cells still shows there and lights its cell for a moment. An arrow on the strip is where the robot read a swipe. A touch shorter than the robot&#x27;s own 50 ms between readings can be missed by the robot too, and then it is nowhere."></span></h3>
     <div class="row">
       <button class="btn primary" id="tbWatch">Start watching</button>
       <span class="muted tiny" id="tbRate"></span>
     </div>
     <div class="cells" id="tbCells"></div>
     <canvas class="strip" id="tbStrip" width="900" height="150"></canvas>
-    <p class="muted tiny">The head has three pads in a line, back to front, on the chip's channels 1 to 3; the board's
-      drawing shows nothing on the other nine. Each pad reads 0 to 3. The cells are the chip asked right now; the
-      strip is the robot's own record of the last 20 seconds, a reading every 50 ms while something touches, so a
-      tap too quick for the cells still shows there and lights its cell for a moment. An arrow on the strip is where
-      the robot read a swipe. A touch shorter than the robot's own 50 ms between readings can be missed by the
-      robot too, and then it is nowhere.</p>
     <div class="facts" id="tbFacts"></div>
     <h4>Sensitivity</h4>
     <div class="row">
       <select id="tbType"><option value="low">low</option><option value="high">high</option></select>
       <select id="tbLevel"></select>
       <button class="btn" id="tbTune">Try it</button>
-      <span class="muted tiny">Until the robot's next boot; it starts at low, level 3. Chart the same spots at two
-        settings to see what a setting changes.</span>
+      <span class="info" role="button" tabindex="0" aria-label="What's this?" data-tip="Until the robot's next boot; it starts at low, level 3. Chart the same spots at two settings to see what a setting changes."></span>
     </div>
     <div class="msg tiny" id="tbMsg"></div>
   </div>
 
   <div class="card">
-    <h3>The screen, live</h3>
+    <h3>The screen, live <span class="info" role="button" tabindex="0" aria-label="What's this?" data-tip="Runs with the watching above. The ring is where the screen&#x27;s touch driver says a finger is right now, on the screen&#x27;s own pixels (0,0 is the top left as you face it), with a trail behind it; the dots are the last touches the face saw, a line from where each came down to where it lifted. Put a fingertip on something you can see on the face and check the ring lands on it. Only touches on the face are kept in the list; the ring follows a finger anywhere."></span></h3>
     <div class="screen">
       <svg id="scMap" viewBox="0 0 320 240"></svg>
       <div class="side">
@@ -103,19 +101,10 @@
           <tbody id="scRows"></tbody></table>
       </div>
     </div>
-    <p class="muted tiny">Runs with the watching above. The ring is where the screen's touch driver says a finger is
-      right now, on the screen's own pixels (0,0 is the top left as you face it), with a trail behind it; the dots
-      are the last touches the face saw, a line from where each came down to where it lifted. Put a fingertip on
-      something you can see on the face and check the ring lands on it. Only touches on the face are kept in the
-      list; the ring follows a finger anywhere.</p>
   </div>
 
   <div class="card">
-    <h3>Chart the pads</h3>
-    <p class="muted tiny">Click the drawing where your finger is going to be, put your finger there on the robot, and
-      record. The point keeps what each pad did while you held it. The drawing is the head from above with the
-      face toward you; it is only a place to put points, so use the edges for the sides of the head if you want
-      them. Points are kept on this box (<code>touch_map.json</code> in the state folder).</p>
+    <h3>Chart the pads <span class="info" role="button" tabindex="0" aria-label="What's this?" data-tip="Click the drawing where your finger is going to be, put your finger there on the robot, and record. The point keeps what each pad did while you held it. The drawing is the head from above with the face toward you; it is only a place to put points, so use the edges for the sides of the head if you want them. Points are kept on this box (touch_map.json in the state folder)."></span></h3>
     <div class="chart">
       <svg id="tbMap" viewBox="0 0 300 300"></svg>
       <div class="side">
@@ -137,8 +126,8 @@
     </div>
   </div>
 
-  <div class="card">
-    <h3>How a touch gets from the pad to the face</h3>
+  <details class="card">
+    <summary>How a touch gets from the pad to the face</summary>
     <ol class="how muted tiny">
       <li>The chip (an Si12T, on the I2C bus at 0x68) reports each channel as 0 to 3. That number is how sure it is
         something is there, not how hard it's pressed: a light brush reads 3.</li>
@@ -151,12 +140,12 @@
       <li>This server reads that feed once a second and names each touch: stroke, poke (back, middle or front),
         scritch, a resting finger or a whole hand, then asks the robot for the face that goes with it.</li>
     </ol>
-  </div>
+  </details>
 </div>
 
 <div class="subview" id="servos">
   <div class="card">
-    <h3>The neck, live</h3>
+    <h3>The neck, live <span class="info" role="button" tabindex="0" aria-label="What's this?" data-tip="What each servo says about itself. Angle is where the firmware takes it to be, held to its limits; By raw is the servo&#x27;s own position turned into degrees, so with the head let go you can turn it by hand and read where it really is. Raw is the servo&#x27;s steps (0.3125° each), Zero the step that counts as 0°. Load is how much of its drive it&#x27;s using, in tenths of a percent. Bench mode stops the idle looking-around and the nod when petted; picking the robot up turns it off again. Reach is how far the servo can actually be sent each way from its zero, in degrees, once the firmware&#x27;s limits, the 0 to 1000 step range and the servo&#x27;s own limits have each had their say. Nothing above is saved on the robot."></span></h3>
     <div class="row">
       <button class="btn primary" id="svWatch">Start watching</button>
       <label class="row"><input type="checkbox" id="svLock"> <span class="tiny">Bench mode: nothing else moves the head</span></label>
@@ -167,21 +156,12 @@
       <th class="num">Zero</th><th class="num">Limits</th><th class="num">Reach</th><th class="num">Load</th><th class="num">Current</th>
       <th class="num">Volts</th><th class="num">°C</th><th>Torque</th><th>Moving</th></tr></thead>
       <tbody id="svRows"></tbody></table>
-    <p class="muted tiny">What each servo says about itself. <b>Angle</b> is where the firmware takes it to be, held to
-      its limits; <b>By raw</b> is the servo's own position turned into degrees, so with the head let go you can turn
-      it by hand and read where it really is. Raw is the servo's steps (0.3125° each), Zero the step that counts as
-      0°. Load is how much of its drive it's using, in tenths of a percent. Bench mode stops the idle looking-around
-      and the nod when petted; picking the robot up turns it off again. <b>Reach</b> is how far the servo can
-      actually be sent each way from its zero, in degrees, once the firmware's limits, the 0 to 1000 step range and
-      the servo's own limits have each had their say. Nothing above is saved on the robot.</p>
     <div class="msg tiny" id="svMsg"></div>
   </div>
 
   <div class="card">
-    <h3>Recentre</h3>
-    <p class="muted tiny">Where a servo is right now becomes its 0°. Let go, put the head where 0° should be by hand
-      (yaw: facing straight ahead; pitch: level, looking forward), then set it. This is the one thing on this page the
-      robot keeps: it is the same home position the robot's own setup menu sets, one servo at a time.</p>
+    <h3>Recentre <span class="info" role="button" tabindex="0" aria-label="What's this?" data-tip="Where a servo is right now becomes its 0°. Yaw: facing straight ahead; pitch: level, looking forward. It is the same home position the robot's own setup menu sets, one servo at a time."></span></h3>
+    <p class="tiny warn">Let go, put the head where 0° should be by hand, then set it. The robot keeps this.</p>
     <div class="row">
       <button class="btn" id="svZeroYaw">Yaw: this is 0°</button>
       <button class="btn" id="svZeroPitch">Pitch: this is 0°</button>
@@ -194,6 +174,7 @@
 
   <div class="card">
     <h3>Move it</h3>
+    <p class="tiny warn">These move the head. Keep fingers and cables clear.</p>
     <label class="field"><span>Yaw</span><input type="range" id="svYaw" min="-128" max="128" value="0"><output id="svYawOut" class="tiny"></output></label>
     <label class="field"><span>Pitch</span><input type="range" id="svPitch" min="0" max="90" value="20"><output id="svPitchOut" class="tiny"></output></label>
     <label class="field"><span>Speed</span><input type="range" id="svSpeed" min="100" max="1000" step="50" value="300"><output id="svSpeedOut" class="tiny"></output></label>
@@ -205,7 +186,8 @@
   </div>
 
   <div class="card">
-    <h3>Sweep</h3>
+    <h3>Sweep <span class="info" role="button" tabindex="0" aria-label="What's this?" data-tip="Steps one axis out and back, waits for it to stop at each step, and keeps where it was asked to go, where the servo says it got to, and the load there. Bars are how far off it landed (out one way, back the other); the line is the load. A step that lands short with the load up is the neck meeting something."></span></h3>
+    <p class="tiny warn">Run moves the head out and back along one axis.</p>
     <div class="row">
       <select id="swAxis"><option value="yaw">yaw</option><option value="pitch">pitch</option></select>
       <label class="tiny">from <input type="number" id="swFrom" value="-90"></label>
@@ -216,9 +198,6 @@
       <button class="btn" id="swCsv">Download</button>
     </div>
     <canvas class="strip" id="swChart" width="900" height="220"></canvas>
-    <p class="muted tiny">Steps one axis out and back, waits for it to stop at each step, and keeps where it was asked
-      to go, where the servo says it got to, and the load there. Bars are how far off it landed (out one way, back
-      the other); the line is the load. A step that lands short with the load up is the neck meeting something.</p>
     <div class="facts" id="swFacts"></div>
     <div class="msg tiny" id="swMsg"></div>
   </div>
@@ -226,7 +205,7 @@
 
 <div class="subview" id="lights">
   <div class="card">
-    <h3>The lights, one at a time</h3>
+    <h3>The lights, one at a time <span class="info" role="button" tabindex="0" aria-label="What's this?" data-tip="The firmware counts 12 LEDs, 0 to 5 on one rail and 6 to 11 on the other. Click one to light only that one; Walk lights each in turn for a second. Write under each where it really sits on the robot, and it is kept with the touch chart. The dashed ones (0, 1, 10 and 11, the front two on each side) are the ones the robot keeps for the microphone, reply and camera lights; a face&#x27;s own colours use the rest. The swatch is what the LED was last told to show, not what night mode lets through, and a colour stops at 168 of 255. The next pose with colours of its own takes the rails back."></span></h3>
     <div class="row">
       <input type="color" id="ldColor" value="#3c3c3c">
       <button class="btn primary" id="ldWalk">Walk them</button>
@@ -235,19 +214,13 @@
       <button class="btn" id="ldRead">Read them back</button>
     </div>
     <div class="rails" id="ldCells"></div>
-    <p class="muted tiny">The firmware counts 12 LEDs, 0 to 5 on one rail and 6 to 11 on the other. Click one to light
-      only that one; Walk lights each in turn for a second. Write under each where it really sits on the robot, and it
-      is kept with the touch chart. The dashed ones (0, 1, 10 and 11, the front two on each side) are the ones the robot keeps for the microphone,
-      reply and camera lights; a face's own colours use the rest. The swatch is what the LED was last told to show,
-      not what night mode lets through, and a colour stops at 168 of 255. The next pose with colours of its own takes
-      the rails back.</p>
     <div class="msg tiny" id="ldMsg"></div>
   </div>
 </div>
 
 <div class="subview" id="power">
   <div class="card">
-    <h3>Power, live</h3>
+    <h3>Power, live <span class="info" role="button" tabindex="0" aria-label="What's this?" data-tip="The power chip is asked every two seconds while this is watching, and only then. It measures voltages and not current, so a load shows as a dip and a lead that loses contact shows as a jump or a gap: wiggle the cable and watch the lines. The current strip appears when the body has its own battery monitor and the firmware reads it; that one is real milliamps, so a light or a servo shows as a step. The percentage is the chip&#x27;s own gauge and can wander; the battery&#x27;s voltage cannot be confused about which way it is going. &quot;Held back&quot; is the chip saying the input sags or is at its limit, which is what a weak port or a thin cable looks like. The readings are kept on this page only, up to thirty minutes of them, and are gone when it reloads."></span></h3>
     <div class="row">
       <button class="btn primary" id="pwWatch">Start watching</button>
       <button class="btn" id="pwCsv">Download the readings</button>
@@ -265,20 +238,13 @@
     <div class="muted tiny" id="pwHover">Point at a line to read it.</div>
     <h4>What changed while you watched</h4>
     <div class="tiny events" id="pwEvents"></div>
-    <p class="muted tiny">The power chip is asked every two seconds while this is watching, and only then. It measures
-      voltages and not current, so a load shows as a dip and a lead that loses contact shows as a jump or a gap: wiggle
-      the cable and watch the lines. The current strip appears when the body has its own battery monitor and the
-      firmware reads it; that one is real milliamps, so a light or a servo shows as a step. The percentage is the chip's own gauge and can wander; the battery's voltage
-      cannot be confused about which way it is going. "Held back" is the chip saying the input sags or is at its
-      limit, which is what a weak port or a thin cable looks like. The readings are kept on this page only, up to
-      thirty minutes of them, and are gone when it reloads.</p>
     <div class="msg tiny" id="pwMsg"></div>
   </div>
 </div>
 
 <div class="subview" id="voice">
   <div class="card">
-    <h3>Back and forth</h3>
+    <h3>Back and forth <span class="info" role="button" tabindex="0" aria-label="What's this?" data-tip="For that long the robot keeps listening without being tapped, opening its channel again whenever it closes, and the voice is kept loaded so a reply doesn&#x27;t wait for it to load (that wait was 40 seconds on 12 Nov). The microphone is open the whole time, which is why it always ends by itself. The dead-air timer doesn&#x27;t hang up while this is on. Start again to run longer."></span></h3>
     <div class="row">
       <select id="tkMinutes"><option value="10">10 minutes</option><option value="30" selected>30 minutes</option>
         <option value="60">an hour</option><option value="120">two hours</option></select>
@@ -286,189 +252,213 @@
       <button class="btn" id="tkOff">Stop</button>
     </div>
     <div class="facts" id="tkFacts"></div>
-    <p class="muted tiny">For that long the robot keeps listening without being tapped, opening its channel again
-      whenever it closes, and the voice is kept loaded so a reply doesn't wait for it to load (that wait was 40
-      seconds on 12 Nov). The microphone is open the whole time, which is why it always ends by itself. The dead-air
-      timer doesn't hang up while this is on. Start again to run longer.</p>
     <div class="msg tiny" id="tkMsg"></div>
   </div>
 
   <div class="card">
-    <h3>The two timers</h3>
-    <p class="muted tiny">They sound alike and do different jobs. The first decides when <em>what you just said</em> is
-      finished; the second decides when <em>the whole conversation</em> is.</p>
-    <label class="field"><span>Quiet that ends a turn</span><input type="range" id="vcQuiet" min="300" max="2500" step="50">
+    <h3>The two timers <span class="info" role="button" tabindex="0" aria-label="What's this?" data-tip="They sound alike and do different jobs. The first decides when what you just said is finished; the second decides when the whole conversation is."></span></h3>
+    <label class="field"><span>Quiet that ends a turn <span class="info" role="button" tabindex="0" aria-label="What's this?" data-tip="How long the room has to be quiet before what you said counts as finished and is sent to be answered. Every turn waits this long before anything else starts, so this is the one that makes a reply land sooner. Shorter is snappier, and cuts you off more when you pause to think. Takes effect on the next thing you say."></span></span><input type="range" id="vcQuiet" min="300" max="2500" step="50">
       <output id="vcQuietOut" class="tiny"></output></label>
-    <p class="muted tiny">How long the room has to be quiet before what you said counts as finished and is sent to be
-      answered. Every turn waits this long before anything else starts, so this is the one that makes a reply land
-      sooner. Shorter is snappier, and cuts you off more when you pause to think. Takes effect on the next thing you
-      say.</p>
     <div class="msg tiny" id="vcMsg"></div>
-    <label class="field"><span>Dead air that hangs up</span><input type="range" id="deadAir" min="10" max="600" step="5">
+    <label class="field"><span>Dead air that hangs up <span class="info" role="button" tabindex="0" aria-label="What's this?" data-tip="How long an open channel waits with no words at all before the robot stops listening, so a forgotten tap can't leave the microphone open. It doesn't make a reply any quicker. Keep it longer than whoever answers takes to think, or the robot hangs up while they're thinking and has to be woken again for the reply. Takes effect on the next silence."></span></span><input type="range" id="deadAir" min="10" max="600" step="5">
       <output id="deadAirOut" class="tiny"></output></label>
-    <p class="muted tiny">How long an open channel waits with no words at all before the robot stops listening, so a
-      forgotten tap can't leave the microphone open. It doesn't make a reply any quicker. Keep it longer than whoever
-      answers takes to think, or the robot hangs up while they're thinking and has to be woken again for the reply.
-      Takes effect on the next silence.</p>
     <div class="msg tiny" id="deadAirMsg"></div>
   </div>
 
   <div class="card">
-    <h3>Each turn, timed</h3>
+    <h3>Each turn, timed <span class="info" role="button" tabindex="0" aria-label="What's this?" data-tip="Each thing heard and each thing said, newest first, with how long every leg took. No words are kept here, only how many. A reply&#x27;s bar starts when you stopped talking and ends at the robot&#x27;s first sound: waiting for enough quiet to be sure you&#x27;d finished, transcribing, whoever answers thinking, rendering the first sentence into a voice, and opening the channel. A line is rendered a sentence at a time, so the wait is for the first sentence, not the whole line."></span></h3>
     <div class="facts" id="vcFacts"></div>
     <details id="vcLog">
       <summary class="tiny" id="vcLogSummary">The turns</summary>
       <div class="key" id="vcKey"></div>
       <table class="staged"><thead><tr><th>When</th><th>Turn</th><th>Where the time went</th><th class="num">Last word to first sound</th></tr></thead>
         <tbody id="vcRows"></tbody></table>
-      <p class="muted tiny">Each thing heard and each thing said, newest first, with how long every leg took. No words are
-        kept here, only how many. A reply's bar starts when you stopped talking and ends at the robot's first sound:
-        waiting for enough quiet to be sure you'd finished, transcribing, whoever answers thinking, rendering the first
-        sentence into a voice, and opening the channel. A line is rendered a sentence at a time, so the wait is for
-        the first sentence, not the whole line.</p>
     </details>
   </div>
 </div>
+</div><!-- .dgpane -->
+</div><!-- .dggrid -->
 </section>
 
+<!-- Appendages, as Chad drew it (docs/ui/appendages.txt): the kinds on the left; what one is, and every body it's
+     on, on the right. Its diagnostics open in a modal from its row. -->
 <section class="view" id="appendages">
   <div class="apgrid">
     <div class="card aplist">
-      <h3>Appendages</h3>
-      <label class="field"><span>Body</span><select id="apBody" onchange="AP.body = this.value; apOpen()"></select></label>
-      <div id="apList"></div>
-      <div class="facts tiny" id="apBudget"></div>
-      <p class="muted tiny">Ticked means it belongs in the robot's list. A pin plan with problems is still kept, so
-        you can see what's wrong with it, but it can't be sent.</p>
-      <p class="muted tiny" id="apSync"></p>
-      <div class="row"><button class="btn" id="apApply">Send to the robot</button></div>
-      <div class="msg tiny" id="apMsg"></div>
-      <h4>Add a unit you've plugged in</h4>
-      <p class="muted tiny">Pick it and the port it's in, and its parts go into the list above, ticked, on that port's
-        pins. Nothing reaches the robot until Send. Port C is the LLM module's serial link, so it isn't offered.</p>
-      <label class="field"><span>Unit</span><select id="apUnit"></select></label>
-      <label class="field"><span>Port</span><select id="apPort"></select></label>
-      <label class="field"><span>Name</span><input id="apUnitName" maxlength="18" placeholder="its parts are named from this"></label>
-      <div class="row"><button class="btn" onclick="apAddUnit()">Add it to the list</button></div>
+      <h3>Appendages <span class="info" role="button" tabindex="0" aria-label="What's this?" data-tip="Every unit this Soma knows. Pick one to see what it is and which bodies have it."></span></h3>
+      <div id="apKinds"></div>
     </div>
     <div class="apside">
       <div class="card">
-        <h3 id="apTitle">About it</h3>
-        <div class="facts" id="apFacts"></div>
-        <table class="staged"><thead><tr><th>Pin</th><th class="num">GPIO</th><th>Where</th><th>For</th></tr></thead>
-          <tbody id="apPins"></tbody></table>
-        <div class="msg tiny" id="apProblems"></div>
-        <h4>On the card</h4>
-        <pre class="log" id="apCard"></pre>
-        <p class="muted tiny">Its line under <code>appendages:</code> in <code>soma.yaml</code>, and what Send to the
-          robot saves. firmware/docs/appendages.md is the design.</p>
+        <h3 id="apTitle">…</h3>
+        <div class="facts" id="apInfo"></div>
+        <table class="staged" id="apWiresT"><thead><tr><th>Part</th><th>Does</th><th>Wire</th><th class="num">Port A</th><th class="num">Port B</th></tr></thead>
+          <tbody id="apWires"></tbody></table>
       </div>
       <div class="card">
-        <h3>Diagnostics</h3>
-        <div class="facts" id="apRobot"></div>
-        <p class="muted tiny" id="apTest"></p>
-        <div class="row" id="apActions"></div>
-        <div class="msg tiny" id="apActMsg"></div>
-        <pre class="log" id="apState" hidden></pre>
-      </div>
-      <div class="card">
-        <h3>Fan (bench)</h3>
-        <p class="muted tiny">M5 Module Fan v1.1 at 0x18, driven straight through the robot's I2C bench route until
-          the appendage files are built. It can reach the fan's on/off, speed and readings, nothing else. It stays at
-          whatever you set until you set it again: no timer yet, no night ceiling.</p>
-        <div class="row">
-          <label class="tiny">Speed <input type="range" id="fanSpeed" min="0" max="100" step="5" value="20"></label>
-          <span class="tiny" id="fanSpeedText">20%</span>
-          <button class="btn" id="fanSet">Set</button><button class="btn" id="fanStop">Stop</button>
-          <button class="btn" id="fanRead">Read</button>
+        <h3>Installed on <span class="info" role="button" tabindex="0" aria-label="What's this?" data-tip="Every body with this unit in its list. ● it's working, ✗ the robot refused it (hover for why), ○ it's in the list here but the robot hasn't got it yet: Send to that body."></span></h3>
+        <table class="staged"><thead><tr><th>Body</th><th>Name</th><th>Where</th><th>State</th><th></th></tr></thead>
+          <tbody id="apOn"></tbody></table>
+        <div id="apSync"></div>
+        <div class="bar">
+          <span class="spacer"></span>
+          <button class="btn" id="apPutBtn" onclick="apPutOpen()">＋ Put it on a body</button>
         </div>
-        <div class="facts" id="fanFacts"></div>
-        <div class="msg tiny" id="fanMsg"></div>
+        <div class="msg tiny" id="apMsg"></div>
       </div>
     </div>
   </div>
 </section>
 
-<section class="view" id="bodies">
-  <div class="card">
-    <h3>Bodies</h3>
-    <p class="muted tiny">The robots this box knows, and who is wearing each one. One mind can wear several bodies;
-      a body has one occupant at most, or none (vacant). Soma drives one robot today, the one in its config; the rest
-      are listed with their own tokens and are known when they check in, but get no voice until the voice server can
-      hold more than one (docs/bodies.md).</p>
-    <div id="bdTable"></div>
-    <div class="row"><button class="btn" onclick="bodiesWipe()">Wipe every body…</button></div>
-    <div class="msg tiny" id="bdMsg"></div>
+<!-- ── Modals. Outside every .view, so a hidden tab doesn't hide them. ── -->
+
+<!-- A body's own log (docs/ui/status.txt, "Status Log Modal"): the same log panel as the Logs tab -->
+<div class="modal-back" id="stLogModal">
+  <div class="modal wide">
+    <div class="mhead"><h3 id="stLogTitle">Log</h3><button class="x" title="Close" onclick="modalClose('stLogModal')">✖</button></div>
+    <div id="stLogPanel"></div>
   </div>
-  <div class="card">
-    <h3>Plugged in by USB</h3>
-    <p class="muted tiny">Plug a StackChan into the computer this Soma runs on. It shows up here, stock firmware or
-      ours. Soma reads it first and writes nothing until you say: then one flash gives it the firmware, its face, your
-      Wi-Fi and its own token, and it checks in by itself. Setting it up wipes whatever was on it.</p>
-    <div id="usbPorts"></div>
-    <div id="usbForm" hidden>
-      <div class="facts" id="usbChip"></div>
-      <label class="field"><span>Name</span><input id="usbName" maxlength="24" placeholder="kitchen"></label>
-      <label class="field"><span>Network</span><input id="usbSsid" maxlength="32" autocomplete="off"></label>
-      <label class="field"><span>Password</span><input id="usbPass" type="password" maxlength="64" autocomplete="new-password"></label>
-      <label class="row"><input type="checkbox" id="usbBench"> <span class="tiny">A bench body</span></label>
-      <label class="row" id="usbSureRow" hidden><input type="checkbox" id="usbSure"> <span class="tiny">I'm sure: wipe it anyway</span></label>
-      <label class="row" id="usbRewipeRow" hidden><input type="checkbox" id="usbRewipe"> <span class="tiny">Set it up again from scratch (a new token)</span></label>
-      <div class="row"><button class="btn primary" onclick="usbSetup()">Set it up</button></div>
-    </div>
-    <div id="usbJob"></div>
-    <div class="msg tiny" id="usbMsg"></div>
-  </div>
-  <details class="card">
-    <summary>By SD card instead: list a body, then make its soma.yaml</summary>
-  <div>
-    <h3>Add a body</h3>
-    <p class="muted tiny">Give it a name, make its card, then: flash the robot over USB (a stock CoreS3 needs this
-      once), copy the card to its microSD as <code>soma.yaml</code>, and boot it. It checks in with its own token and
-      shows up here with its address.</p>
-    <label class="field"><span>Name</span><input id="bdName" maxlength="24" placeholder="kitchen"></label>
-    <label class="row"><input type="checkbox" id="bdBench"> <span class="tiny">A bench body: no build-ups, no touch
-      reading, kept out of the mic-light history</span></label>
-    <label class="field"><span>Occupant</span><input id="bdOccupant" maxlength="24" placeholder="leave empty: vacant"></label>
-    <div class="row"><button class="btn primary" id="bdAdd" onclick="bodiesAdd()">Add it</button></div>
-  </div>
-  <div>
-    <h3>A body's card</h3>
-    <p class="muted tiny">The <code>soma.yaml</code> for one listed body, with its own token in it. The Wi-Fi password
-      goes into the file and isn't kept here.</p>
-    <label class="field"><span>Body</span><select id="bdCardFor"></select></label>
-    <label class="field"><span>Network</span><input id="bdSsid" maxlength="32" autocomplete="off"></label>
-    <label class="field"><span>Password</span><input id="bdPass" type="password" maxlength="64" autocomplete="new-password"></label>
-    <div class="row"><button class="btn" onclick="bodiesCard()">Download its soma.yaml</button></div>
-    <div class="msg tiny" id="bdCardMsg"></div>
-  </div>
-  </details>
-  <details class="card">
-    <summary>A robot already on the network: change its Wi-Fi, voice server or token, or make its card by hand</summary>
-<div>
-    <h3>Send settings to the driven robot</h3>
-    <p class="muted tiny">Everything that makes this robot <em>yours</em>: its Wi-Fi, the voice server it checks in with
-      (this box, unless you say otherwise), the token its control API asks for, and a tailnet if you use one. Leave a
-      box empty to leave that alone. A robot on the network takes these straight away and reboots; one that isn't yet
-      (a new one, or one whose Wi-Fi changed) gets them from a <code>soma.yaml</code> on its microSD card, which it
-      reads once at boot and deletes. No Wi-Fi password is kept here.</p>
-    <h4>Wi-Fi</h4>
-    <label class="field"><span>Network</span><input id="suSsid" maxlength="32" autocomplete="off" placeholder="leave as it is"></label>
-    <label class="field"><span>Password</span><input id="suPass" type="password" maxlength="64" autocomplete="new-password"></label>
-    <h4>Voice server</h4>
-    <label class="field"><span>Address</span><input id="suVoice" maxlength="128" placeholder="auto: this box"></label>
-    <h4>Token</h4>
-    <label class="row"><input type="checkbox" id="suRotate"> <span class="tiny">Give the robot a new token</span></label>
-    <p class="muted tiny">The robot takes it first, then this box writes it down, then the robot reboots onto it. If the
-      robot says no, nothing changes. A Workbench or Psycheion pointed at the same token file picks it up by itself.</p>
-    <h4>Tailnet (only on a build that has one)</h4>
-    <label class="field"><span>Auth key</span><input id="suTsKey" type="password" maxlength="128" autocomplete="off"></label>
-    <label class="field"><span>Device name</span><input id="suTsName" maxlength="63" placeholder="soma"></label>
+</div>
+
+<!-- A body's settings: what used to be "Send settings to the driven robot" on Bodies, plus name and wearer -->
+<div class="modal-back" id="setModal">
+  <div class="modal wide">
+    <div class="mhead"><h3 id="setTitle">Settings</h3><button class="x" title="Close" onclick="modalClose('setModal')">✖</button></div>
+    <h4>This body</h4>
+    <label class="field"><span>Name</span><input id="setName" maxlength="24"></label>
+    <label class="field"><span>Worn by <span class="info" role="button" tabindex="0" aria-label="What's this?" data-tip="Which mind lives in this body (wren). Leave it empty and the body is vacant."></span></span><input id="setOccupant" maxlength="24" placeholder="nobody: vacant"></label>
+    <div class="row"><button class="btn" onclick="setSaveBody()">Save name and wearer</button></div>
+    <div class="msg tiny" id="setMsg"></div>
+
+    <h4>On the robot <span class="info" role="button" tabindex="0" aria-label="What's this?" data-tip="Leave a box empty to leave that setting alone. No Wi-Fi password is kept on this box. A robot on the network takes these straight away; one that isn't (a new one, or one whose Wi-Fi changed) gets them from a soma.yaml on its SD card, which it reads once at boot and deletes."></span></h4>
+    <p class="tiny" id="suWhich"></p>
+    <label class="field"><span>Wi-Fi network</span><input id="suSsid" maxlength="32" autocomplete="off" placeholder="leave as it is"></label>
+    <label class="field"><span>Wi-Fi password</span><input id="suPass" type="password" maxlength="64" autocomplete="new-password"></label>
+    <label class="field"><span>Voice server <span class="info" role="button" tabindex="0" aria-label="What's this?" data-tip="The box the robot talks and listens through. Empty means this box."></span></span><input id="suVoice" maxlength="128" placeholder="auto: this box"></label>
+    <details>
+      <summary class="tiny">Advanced: token and tailnet</summary>
+      <label class="row"><input type="checkbox" id="suRotate"> <span class="tiny">Give the robot a new token</span>
+        <span class="info" role="button" tabindex="0" aria-label="What's this?" data-tip="The robot takes it first, then this box writes it down, then the robot reboots onto it. If the robot says no, nothing changes. A Workbench or Psycheion pointed at the same token file picks it up by itself."></span></label>
+      <label class="field"><span>Tailnet auth key <span class="info" role="button" tabindex="0" aria-label="What's this?" data-tip="Only on a firmware build that has a tailnet."></span></span><input id="suTsKey" type="password" maxlength="128" autocomplete="off"></label>
+      <label class="field"><span>Tailnet name</span><input id="suTsName" maxlength="63" placeholder="soma"></label>
+    </details>
+    <p class="tiny warn">Send saves these on the robot and reboots it. A wrong Wi-Fi password takes it off the network until it gets an SD card.</p>
     <div class="row">
+      <button class="btn" id="suCard">Download soma.yaml for the SD card</button>
+      <span class="spacer"></span>
       <button class="btn primary" id="suSend">Send to the robot (it reboots)</button>
-      <button class="btn" id="suCard">Download soma.yaml for the card</button>
     </div>
     <div class="msg tiny" id="suMsg"></div>
   </div>
-  </details>
-</section>
+</div>
+
+<!-- ＋ Add a body: today's USB set-up, and the SD card way behind a link -->
+<div class="modal-back" id="addModal">
+  <div class="modal wide">
+    <div class="mhead"><h3>Add a body</h3><button class="x" title="Close" onclick="modalClose('addModal')">✖</button></div>
+    <div id="addUsb">
+      <h4>Plugged in by USB <span class="info" role="button" tabindex="0" aria-label="What's this?" data-tip="Plug a StackChan into the computer this Soma runs on: stock firmware or ours. Soma reads it first and writes nothing until you say. Then one flash gives it the firmware, its face, your Wi-Fi and its own token, and it checks in by itself."></span></h4>
+      <div id="usbPorts"></div>
+      <div id="usbForm" hidden>
+        <div class="facts" id="usbChip"></div>
+        <label class="field"><span>Name</span><input id="usbName" maxlength="24" placeholder="kitchen"></label>
+        <label class="field"><span>Wi-Fi network</span><input id="usbSsid" maxlength="32" autocomplete="off"></label>
+        <label class="field"><span>Wi-Fi password</span><input id="usbPass" type="password" maxlength="64" autocomplete="new-password"></label>
+        <label class="row"><input type="checkbox" id="usbBench"> <span class="tiny">A bench body</span>
+          <span class="info" role="button" tabindex="0" aria-label="What's this?" data-tip="A body for testing: no build-ups, no touch reading, kept out of the mic-light history."></span></label>
+        <label class="row" id="usbSureRow" hidden><input type="checkbox" id="usbSure"> <span class="tiny">I'm sure: wipe it anyway</span></label>
+        <label class="row" id="usbRewipeRow" hidden><input type="checkbox" id="usbRewipe"> <span class="tiny">Set it up again from scratch (a new token)</span></label>
+        <p class="tiny warn">Setting it up wipes whatever is on it. Leave it plugged in until it says it's done.</p>
+        <div class="row"><button class="btn primary" onclick="usbSetup()">Set it up</button></div>
+      </div>
+      <div id="usbJob"></div>
+      <div class="msg tiny" id="usbMsg"></div>
+      <p class="tiny"><a href="#" onclick="return addSd(true)">No USB? Make an SD card instead</a></p>
+    </div>
+    <div id="addSd" hidden>
+      <h4>1. List it <span class="info" role="button" tabindex="0" aria-label="What's this?" data-tip="Give it a name and it gets a token of its own. Then make its card, below."></span></h4>
+      <label class="field"><span>Name</span><input id="bdName" maxlength="24" placeholder="kitchen"></label>
+      <label class="field"><span>Worn by</span><input id="bdOccupant" maxlength="24" placeholder="nobody: vacant"></label>
+      <label class="row"><input type="checkbox" id="bdBench"> <span class="tiny">A bench body</span>
+        <span class="info" role="button" tabindex="0" aria-label="What's this?" data-tip="A body for testing: no build-ups, no touch reading, kept out of the mic-light history."></span></label>
+      <div class="row"><button class="btn primary" id="bdAdd" onclick="bodiesAdd()">Add it</button></div>
+      <h4>2. Make its card <span class="info" role="button" tabindex="0" aria-label="What's this?" data-tip="Flash the robot over USB once (a stock CoreS3 needs it), copy this file to the root of its SD card as soma.yaml, and boot it. It checks in with its own token and shows up on Status. The file holds that robot's token, so don't leave it lying around. The Wi-Fi password goes into the file and isn't kept here."></span></h4>
+      <label class="field"><span>Body</span><select id="bdCardFor"></select></label>
+      <label class="field"><span>Wi-Fi network</span><input id="bdSsid" maxlength="32" autocomplete="off"></label>
+      <label class="field"><span>Wi-Fi password</span><input id="bdPass" type="password" maxlength="64" autocomplete="new-password"></label>
+      <div class="row"><button class="btn" onclick="bodiesCard()">Download its soma.yaml</button></div>
+      <div class="msg tiny" id="bdCardMsg"></div>
+      <p class="tiny"><a href="#" onclick="return addSd(false)">Back to USB</a></p>
+    </div>
+  </div>
+</div>
+
+<!-- Install (docs/ui/firmware.txt, "Install Modal"): where it goes, and for a robot on USB, what it's set up as -->
+<div class="modal-back" id="fwModal">
+  <div class="modal wide">
+    <div class="mhead"><h3 id="fwmTitle">Install</h3><button class="x" title="Close" onclick="modalClose('fwModal')">✖</button></div>
+    <label class="field"><span>Install to</span><select id="fwmTo" onchange="fwmPaint()"></select></label>
+    <p class="tiny warn" id="fwmWarn" hidden></p>
+    <div id="fwmNet">
+      <div class="facts" id="fwmFacts"></div>
+      <p class="tiny warn">It reboots, downloads it, and reboots again into it. Leave it plugged in until its face is back.
+        <span class="info" role="button" tabindex="0" aria-label="What's this?" data-tip="The robot is offered it once, on its next check-in (the reboot makes that now), shows its progress, and reboots into it. If the new one can't check in, it goes back to the old one on the next reboot. A robot that isn't answering gets it when it next checks in."></span></p>
+    </div>
+    <div id="fwmUsb" hidden>
+      <div class="facts" id="fwmChip"></div>
+      <label class="field"><span>Name</span><input id="fwmName" maxlength="24" placeholder="kitchen"></label>
+      <label class="field"><span>Wi-Fi network</span><input id="fwmSsid" maxlength="32" autocomplete="off"></label>
+      <label class="field"><span>Wi-Fi password</span><input id="fwmPass" type="password" maxlength="64" autocomplete="new-password"></label>
+      <label class="field"><span>Voice server <span class="info" role="button" tabindex="0" aria-label="What's this?" data-tip="A robot set up here talks and listens through this box. Point it somewhere else afterwards, in its Settings on Status."></span></span><input id="fwmVoice" disabled placeholder="this box"></label>
+      <label class="row"><input type="checkbox" id="fwmBench" onchange="fwmPaint()"> <span class="tiny">A bench body</span>
+        <span class="info" role="button" tabindex="0" aria-label="What's this?" data-tip="A body for testing and appendage work: no build-ups, no touch reading, kept out of the mic-light history."></span></label>
+      <label class="row" id="fwmReplaceRow" hidden><input type="checkbox" id="fwmReplace"> <span class="tiny">Replace its existing config (a new token)</span>
+        <span class="info" role="button" tabindex="0" aria-label="What's this?" data-tip="This robot is already a body here. Setting it up again wipes its settings; a body Soma doesn't drive gets a new token, the driven one keeps its own."></span></label>
+      <label class="row" id="fwmSureRow" hidden><input type="checkbox" id="fwmSure"> <span class="tiny">I'm sure: wipe it anyway</span></label>
+      <p class="tiny warn">Setting it up wipes whatever is on it. Leave it plugged in until it says it's done.</p>
+      <div id="fwmJob"></div>
+    </div>
+    <h4>Appendages <span class="info" role="button" tabindex="0" aria-label="What's this?" data-tip="Coming with the appendage build work: pick the appendages here and the firmware is built with them in. For now a firmware carries what it was built with, and a robot's list is set on the Appendages tab."></span></h4>
+    <ul class="inv off" id="fwmParts"></ul>
+    <div class="bar">
+      <span class="spacer"></span>
+      <button class="btn" onclick="modalClose('fwModal')">Cancel</button>
+      <button class="btn primary" id="fwmGo" onclick="fwmInstall()">Install</button>
+    </div>
+    <div class="msg tiny" id="fwmMsg"></div>
+  </div>
+</div>
+
+<!-- One appendage on one body: its own actions, and the lines of that robot's log that name it -->
+<div class="modal-back" id="apDiagModal">
+  <div class="modal wide">
+    <div class="mhead"><h3 id="adTitle">Diagnostics</h3><button class="x" title="Close" onclick="modalClose('apDiagModal')">✖</button></div>
+    <div class="facts" id="adFacts"></div>
+    <div id="adActions"></div>
+    <div class="msg tiny" id="adMsg"></div>
+    <pre class="log" id="adState" hidden></pre>
+    <h4>Its log</h4>
+    <div id="adLog"></div>
+  </div>
+</div>
+
+<!-- ＋ Put it on a body: a unit, the port it's plugged into, and Send -->
+<div class="modal-back" id="apPutModal">
+  <div class="modal wide">
+    <div class="mhead"><h3 id="apPutTitle">Put it on a body</h3><button class="x" title="Close" onclick="modalClose('apPutModal')">✖</button></div>
+    <label class="field"><span>Body</span><select id="apPutBody" onchange="apPutBodyPaint()"></select></label>
+    <label class="field"><span>Unit</span><select id="apUnit" onchange="apPutUnitPaint()"></select></label>
+    <label class="field"><span>Port <span class="info" role="button" tabindex="0" aria-label="What's this?" data-tip="The Grove socket it's plugged into. Port C is never offered: it's the LLM module's serial link, and a part there could short it."></span></span><select id="apPort"></select></label>
+    <label class="field"><span>Name <span class="info" role="button" tabindex="0" aria-label="What's this?" data-tip="Its parts are named from this, so two of the same unit can tell themselves apart."></span></span><input id="apUnitName" maxlength="18"></label>
+    <div class="bar"><span class="spacer"></span><button class="btn" onclick="apAddUnit()">Add to its list</button></div>
+    <div class="facts tiny" id="apPutPlan"></div>
+    <div class="msg tiny" id="apPutProblems"></div>
+    <p class="tiny warn">Send makes this the robot's whole list, and it restarts to read it (about a minute).</p>
+    <div class="bar">
+      <span class="spacer"></span>
+      <button class="btn" onclick="modalClose('apPutModal')">Close</button>
+      <button class="btn primary" id="apApply" onclick="apApply()">Send to the robot</button>
+    </div>
+    <div class="msg tiny" id="apPutMsg"></div>
+  </div>
+</div>
