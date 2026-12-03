@@ -1,0 +1,4 @@
+version: "1.0.0"
+description: "A switch to ground (M5 Unit Key, Unit Dual Button): debounced press, release and hold"
+dependencies:
+  espressif/cjson: ^1.7.19

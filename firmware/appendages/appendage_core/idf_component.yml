@@ -1,0 +1,4 @@
+version: "1.0.0"
+description: "Soma appendage registry interface: kinds, events, night ceilings"
+dependencies:
+  espressif/cjson: ^1.7.19

@@ -1,0 +1,4 @@
+version: "1.0.0"
+description: "M5 Unit FlashLight (U152) in torch mode, dimmed by chopping its enable line"
+dependencies:
+  espressif/cjson: ^1.7.19

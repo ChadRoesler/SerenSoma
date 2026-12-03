@@ -1,0 +1,5 @@
+version: "1.0.0"
+description: "SK6812 pixels on one line (the Unit Key's own light): an indicator, never a lamp"
+dependencies:
+  espressif/cjson: ^1.7.19
+  espressif/led_strip: ~3.0.2

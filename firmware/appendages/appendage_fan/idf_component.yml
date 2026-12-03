@@ -1,0 +1,4 @@
+version: "1.0.0"
+description: "M5 Module Fan v1.1 (M013-V11) on the internal I2C bus, through the stack"
+dependencies:
+  espressif/cjson: ^1.7.19
