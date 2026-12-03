@@ -1,7 +1,8 @@
 # M5 Module Fan v1.1 (M013-V11): the base file for a fan.
 #
 # A draft of the appendage file format in firmware/docs/appendages.md ("Appendage files").
-# Nothing reads this file yet; the firmware's i2c kind and Soma's import are still to build.
+# Soma's catalogue reads `parts` (2 Dec 2026): the firmware's "fan" kind (firmware/appendages/
+# appendage_fan) drives it. The `i2c:` block below is the generic i2c kind's, still to build.
 # Registers from M5's own library (m5stack/M5Module-Fan, src/m5_module_fan.hpp), checked
 # 18 Nov 2026; on the robot, 19 Nov: 20% gave 3,720 RPM, and it ships at 24 kHz.
 
@@ -12,9 +13,14 @@ by: Chad and Wren
 kind: i2c
 provides: [airflow]
 attach: stack                   # a module in the stack, on the internal bus: no port, no pins
-# Not addable yet (30 Nov 2026): the firmware has no i2c kind, so only Soma's bench card drives it, with no
-# timer and no night ceiling. The catalogue lists it and says so.
-needs: "the firmware's i2c kind (step 4b); until then the Fan (bench) card drives it"
+
+# What the firmware drives (its "fan" kind, 2 Dec 2026): on, off, level and read, every on timed, with
+# the night's own "fan" ceiling. No wire: it is found at its bus address.
+parts:
+  - name: "{name}"
+    kind: fan
+    opts: {addr: "0x18"}
+    provides: [airflow]
 
 i2c:
   addr: 0x18                    # on the internal bus, through the M-Bus: no pins

@@ -61,7 +61,54 @@ if(TAILNET_REQUESTED AND EXISTS "${MICROLINK_DIR}")
     list(APPEND EXTRA_COMPONENT_DIRS "${MICROLINK_DIR}")
 endif()
 
+# Appendages (docs/appendages.md, "Built in"): each kind is a component of its own under
+# appendages/appendage_<kind>/, with its own version, and a build carries only the kinds it is asked for
+# (Chad, 2 Dec 2026: "The Firmware would be recompiled with the selected appendage list on the
+# fly"). SOMA_APPENDAGES is the list, from the environment or -D, comma or semicolon separated:
+#   SOMA_APPENDAGES=flashlight,fan,button,pixel idf.py build
+# Unset is every kind there is; "none" is none. Where each one is plugged stays the robot's saved
+# list; a saved line of a kind this build doesn't carry is refused at boot, by name.
+set(APPENDAGE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/appendages")
+if(DEFINED ENV{SOMA_APPENDAGES} AND NOT DEFINED SOMA_APPENDAGES)
+    set(SOMA_APPENDAGES "$ENV{SOMA_APPENDAGES}")
+endif()
+# appendages/appendage_<kind>/ is one kind; the prefix keeps "button" or "fan" from meeting a component
+# of the same name elsewhere in the build.
+file(GLOB appendage_dirs LIST_DIRECTORIES true RELATIVE "${APPENDAGE_ROOT}" "${APPENDAGE_ROOT}/appendage_*")
+set(APPENDAGE_KNOWN "")
+foreach(d ${appendage_dirs})
+    if(NOT d STREQUAL "appendage_core" AND EXISTS "${APPENDAGE_ROOT}/${d}/idf_component.yml")
+        string(REGEX REPLACE "^appendage_" "" k "${d}")
+        list(APPEND APPENDAGE_KNOWN "${k}")
+    endif()
+endforeach()
+list(SORT APPENDAGE_KNOWN)
+if(NOT DEFINED SOMA_APPENDAGES)
+    set(APPENDAGE_KINDS ${APPENDAGE_KNOWN})
+elseif(SOMA_APPENDAGES STREQUAL "none" OR SOMA_APPENDAGES STREQUAL "")
+    set(APPENDAGE_KINDS "")
+else()
+    string(REPLACE "," ";" APPENDAGE_KINDS "${SOMA_APPENDAGES}")
+    list(TRANSFORM APPENDAGE_KINDS STRIP)
+    list(REMOVE_DUPLICATES APPENDAGE_KINDS)
+    list(SORT APPENDAGE_KINDS)
+    foreach(k ${APPENDAGE_KINDS})
+        if(NOT k IN_LIST APPENDAGE_KNOWN)
+            message(FATAL_ERROR "SOMA_APPENDAGES asks for \"${k}\"; this tree has: ${APPENDAGE_KNOWN}")
+        endif()
+    endforeach()
+endif()
+list(APPEND EXTRA_COMPONENT_DIRS "${APPENDAGE_ROOT}/appendage_core")
+foreach(k ${APPENDAGE_KINDS})
+    list(APPEND EXTRA_COMPONENT_DIRS "${APPENDAGE_ROOT}/appendage_${k}")
+endforeach()
+string(REPLACE ";" "," appendage_words "${APPENDAGE_KINDS}")
+message(STATUS "Soma appendages in this build: ${appendage_words}")
+
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+# Before project(): main's requirements are worked out in a pass of their own, and it reads this there.
+# IDF builds only the components something requires, so main requires each chosen kind by name.
+idf_build_set_property(SOMA_APPENDAGE_KINDS "${APPENDAGE_KINDS}")
 project(stack-chan)
 
 if(NOT CONFIG_STACKCHAN_TAILNET)

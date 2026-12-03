@@ -36,3 +36,11 @@ lodestar:
   # token_env: SEREN_LODESTAR_TOKEN
   # Or: read the url and bearer from a Symposium config on this box. One of the two is required.
   # symposium_yaml: ~/seren/<instance>/apps/symposium/seren-symposium.yaml
+
+# build:
+#   # Firmware built here with the appendages a body carries (the Firmware tab's Install, "Build"). A git
+#   # checkout of SerenSoma on this box; only committed refs (fw-v* tags, HEAD) are built, never a working tree.
+#   source: ~/src/SerenSoma
+#   toolchain: docker            # docker: the espressif/idf image, lowest CPU share. local: an ESP-IDF here.
+#   image: espressif/idf:v6.1    # for docker
+#   # idf_path: ~/esp/esp-idf    # for local: an ESP-IDF 6.1 (its export.sh), run under nice 19

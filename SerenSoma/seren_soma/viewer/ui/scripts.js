@@ -210,6 +210,8 @@ async function statusOpen() {
   let t;
   try { t = await getJson("/bodies"); } catch (e) { $("stBodies").innerHTML = `<p class="msg tiny bad">${escapeHtml(why(e))}</p>`; return; }
   ST.list = t.bodies;
+  // The staged list, for a built firmware's recipe on each card (2 Dec 2026). Never holds the cards up.
+  getJson("/firmware").then(f => { FW.data = f; }).catch(() => {});
   await Promise.all(ST.list.map(stAsk));
   stPaint();
   if (document.querySelector('[data-tab="status"].active')) ST.timer = setTimeout(statusOpen, 10000);
@@ -226,7 +228,7 @@ async function stRefresh(name) {
 // The robot (and the plan) list parts: "key" a button, "key_light" a pixel. Somebody plugged in a Key, so that's
 // what the page says: "Key · Port A: button + light". A part no catalogue unit explains is shown on its own.
 const shortTitle = t => String(t || "").replace(/^M5 (Unit|Module) /, "").replace(/\s*\(.*$/, "");
-const KIND_WORD = { button: "button", pixel: "light", flashlight: "light" };
+const KIND_WORD = { button: "button", pixel: "light", flashlight: "light", fan: "fan" };
 const kindWord = k => KIND_WORD[k] || k;
 const reEsc = s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 function partRole(tpl, kind) {
@@ -258,7 +260,8 @@ function unitsOf(ap) {
     const ps = mine.map(x => x.p);
     out.push({ unit, title: u ? u.title : ps[0].kind, short: u ? shortTitle(u.title) : ps[0].name, name: n,
       named: !!u && n !== u.name, roles: mine.map(x => x.role), parts: ps.map(x => x.name), state: ps.map(x => x.state),
-      where: portOf(ap, ps.map(x => x.name)), ok: ps.every(x => x.ok), planned: ps.every(x => x.planned),
+      where: u && u.attach === "stack" ? "in the stack" : portOf(ap, ps.map(x => x.name)),
+      ok: ps.every(x => x.ok), planned: ps.every(x => x.planned),
       error: ps.filter(x => !x.ok).map(x => `${x.name}: ${x.error || "not working"}`).join("; ") });
   };
   const cat = Object.entries(ap.catalogue || {}).filter(([, u]) => u.parts && u.parts.length)
@@ -279,6 +282,39 @@ function unitsOf(ap) {
 const unitLabel = x => `${x.short}${x.named ? ` “${x.name}”` : ""}${x.where ? ` · ${x.where}` : ""}: ${x.roles.join(" + ")}`;
 const unitMark = x => !x.ok ? "✗" : x.planned ? "○" : "●";
 const unitWhy = x => !x.ok ? x.error : x.planned ? "In the list here, but the robot hasn't got it yet: Send it from the Appendages tab." : "Working.";
+
+// A firmware built here is "<base>+<hash>" (builds.py); the staged list knows its recipe, so the card can say
+// "1.0.0 + fan, light" instead of a hash. Anything else is shown as the robot says it.
+function fwRecipe(v) {
+  const st = (FW.data && FW.data.staged) || [];
+  const row = st.find(x => x.version === v);
+  return row && row.recipe ? row.recipe : null;
+}
+function fwLabel(v) {
+  const r = fwRecipe(v);
+  if (!r) return v;
+  const ks = Object.keys(r.kinds || {});
+  return `${r.base_version} + ${ks.length ? ks.join(", ") : "no appendages"}`;
+}
+function fwRecipeWhy(v) {
+  const r = fwRecipe(v);
+  if (!r) return "";
+  const ks = Object.entries(r.kinds || {}).map(([k, ver]) => `${k} ${ver}`).join(", ") || "none";
+  return `Built on this box as ${v}: ${r.base} (${String(r.commit || "").slice(0, 7)}) with ${ks}.`;
+}
+
+// The network a robot is on and how well it hears it (/api/status "wifi", firmware of 2 Dec 2026 on). The words use
+// the robot's own signal-icon thresholds (hal_network.cpp): -65 dBm and up good, -75 and up ok, below that weak.
+const wifiStrength = rssi => rssi >= -65 ? "good" : rssi >= -75 ? "ok" : "weak";
+function wifiLabel(w) {
+  if (!w || typeof w.rssi !== "number") return "—";
+  return `${w.ssid || "?"} · ${String(w.rssi).replace("-", "−")} dBm (${wifiStrength(w.rssi)})`;
+}
+function wifiWhy(on, w) {
+  if (!on) return "It isn't answering, so there's nothing to read.";
+  if (!w) return "This robot's firmware doesn't say which network it's on: it needs a newer firmware (2 Dec 2026 on).";
+  return "The network it's on, and how well it hears it: -65 dBm and up is good, -75 and up is ok, below that is weak.";
+}
 
 function stState(i) {
   if (!i) return { cls: "wait", label: "… asking", why: "" };
@@ -320,14 +356,14 @@ function stCard(b) {
     </summary>
     <div class="stgrid">
       <div class="facts">
-        <span>Firmware</span><b>${escapeHtml(val(s.firmware))}</b>
+        <span>Firmware${fwRecipe(s.firmware) ? " " + tip(fwRecipeWhy(s.firmware)) : ""}</span><b>${escapeHtml(val(fwLabel(s.firmware)))}</b>
         <span>MAC</span><b>${escapeHtml(b.mac || "?")}</b>
         <span>Address</span><b>${escapeHtml(b.url || "none yet")}</b>
       </div>
       <div class="facts">
         <span>Temp ${tip("The power chip's temperature.")}</span><b>${escapeHtml(on && p.chipTempC != null ? p.chipTempC + " °C" : "—")}</b>
         <span>Ping ${tip("How long this box took to get its status back.")}</span><b>${escapeHtml(i && i.ms != null ? i.ms + " ms" : "—")}</b>
-        <span>Wi-Fi ${tip("The robot doesn't say which network it's on yet.")}</span><b>—</b>
+        <span>Wi-Fi ${tip(wifiWhy(on, s.wifi))}</span><b>${escapeHtml(on ? wifiLabel(s.wifi) : "—")}</b>
       </div>
       <div class="stparts">
         <h4>Appendages ${tip("What's attached, by unit and port: ● working, ✗ in trouble, ○ in the list but not on the robot yet (hover a line for why). Below it, the units this box knows. To change them, use the Appendages tab.")}</h4>
@@ -567,10 +603,129 @@ async function uploadFirmware() {
 
 // ── Install: where it goes. A body on the network is offered it on its next check-in (and rebooted so that's
 // now); a robot on USB is set up with it from scratch, the same way as ＋ Add a body. ──
+// ── Build: the firmware compiled with the appendages a robot carries (builds.py, 2 Dec 2026). Units are ticked;
+// what goes to the build is their parts' kinds. Install sends whatever FW.version is: the row's, or the build's. ──
+const FWB = { can: false, why: "", bases: [], kinds: {}, tick: new Set(), touched: false, dirty: false, timer: null, building: false };
+const fwmUnits = () => Object.entries((AP.data && AP.data.catalogue) || {}).filter(([, u]) => u.addable && u.parts.length);
+const unitKinds = u => [...new Set(u.parts.map(p => p.kind))];
+function fwmTicked() {
+  const out = new Set();
+  fwmUnits().forEach(([id, u]) => { if (FWB.tick.has(id)) unitKinds(u).forEach(k => out.add(k)); });
+  return [...out].sort();
+}
 function fwmPartsPaint() {
-  $("fwmParts").innerHTML = Object.values((AP.data && AP.data.catalogue) || {}).map(c =>
-    `<li><label><input type="checkbox" disabled> ${escapeHtml(shortTitle(c.title))}</label></li>`).join("") ||
-    '<li class="muted">the list comes with the appendage build work</li>';
+  const units = fwmUnits();
+  if (!units.length) { $("fwmParts").innerHTML = '<li class="muted">no units in the catalogue</li>'; fwmBuildSay(); return; }
+  $("fwmParts").innerHTML = units.map(([id, u]) => {
+    const ks = unitKinds(u), have = FWB.can && ks.every(k => FWB.kinds[k]);
+    const vers = ks.map(k => `${k} ${(FWB.kinds[k] || {}).version || "?"}`).join(" + ");
+    const why = !FWB.can ? FWB.why : have ? vers : `not in ${$("fwmBase").value || "this base"}`;
+    return `<li title="${escapeHtml(why)}"><label><input type="checkbox" data-unit="${escapeHtml(id)}"${have ? "" : " disabled"}` +
+      `${FWB.tick.has(id) && have ? " checked" : ""}> ${escapeHtml(shortTitle(u.title))}` +
+      ` <span class="muted tiny">${escapeHtml(have ? vers : (FWB.can ? why : ""))}</span></label></li>`;
+  }).join("");
+  $("fwmParts").querySelectorAll("input[data-unit]").forEach(el => el.onchange = () => {
+    el.checked ? FWB.tick.add(el.dataset.unit) : FWB.tick.delete(el.dataset.unit);
+    FWB.touched = true;
+    fwmBuildSay();
+  });
+  fwmBuildSay();
+}
+// What the version Install would send carries, when this box knows (a build of its own); null when it doesn't.
+function fwmCarries(v) {
+  const row = ((FW.data && FW.data.staged) || []).find(x => x.version === v);
+  return row && row.recipe ? Object.keys(row.recipe.kinds || {}).sort() : null;
+}
+function fwmBuildSay() {
+  const want = fwmTicked(), has = fwmCarries(FW.version);
+  const same = !!has && has.join() === want.join();
+  $("fwmBuildGo").hidden = !FWB.can;
+  $("fwmBuildGo").disabled = FWB.building || !$("fwmBase").value;
+  // A changed list has to be built before Install can send it; an unchanged one goes as it is.
+  FWB.dirty = FWB.can && FWB.touched && !same;
+  $("fwmGo").disabled = !$("fwmTo").value || FWB.building || FWB.dirty;
+  $("fwmGo").title = FWB.dirty ? "Build it first: the ticked appendages aren't in this firmware yet" : "";
+  $("fwmBuildSays").textContent = !FWB.can ? `This box can't build: ${FWB.why}`
+    : FWB.building ? "Building..."
+    : FWB.dirty ? `Build it to put ${want.length ? want.join(", ") : "no appendages"} in.`
+    : has ? `${FW.version} carries ${has.length ? has.join(", ") : "no appendages"}.` : "";
+}
+async function fwmBuildOpen() {
+  FWB.tick = new Set(); FWB.touched = false; FWB.kinds = {}; $("fwmBuildJob").innerHTML = "";
+  try {
+    const b = await getJson("/firmware/builds");
+    FWB.can = !!b.can; FWB.why = b.why || ""; FWB.bases = b.bases || [];
+    if (b.job && !["done", "failed"].includes(b.job.state)) fwmBuildWatch();
+  } catch (e) { FWB.can = false; FWB.why = why(e); FWB.bases = []; }
+  // The base: the one this version was built on, or the release it is, or the newest.
+  const row = ((FW.data && FW.data.staged) || []).find(x => x.version === FW.version);
+  const want = row && row.recipe ? row.recipe.base : `fw-v${FW.version}`;
+  $("fwmBase").innerHTML = FWB.bases.map(x => `<option value="${escapeHtml(x.ref)}">${escapeHtml(x.ref === "HEAD" ? `newest work (${x.version})` : x.version)}</option>`).join("")
+    || '<option value="">none</option>';
+  $("fwmBase").value = FWB.bases.some(x => x.ref === want) ? want : (FWB.bases[0] || {}).ref || "";
+  $("fwmBase").disabled = !FWB.can;
+  // Ticked to start with: what this version carries, else what's on the robot's list.
+  const has = row && row.recipe ? Object.keys(row.recipe.kinds || {}) : null;
+  if (has) fwmUnits().forEach(([id, u]) => { if (unitKinds(u).every(k => has.includes(k))) FWB.tick.add(id); });
+  await fwmKinds();
+  if (!has) fwmTickFromBody();
+}
+async function fwmTickFromBody() {
+  const body = $("fwmTo").value;
+  if (!FWB.can || !body || body.startsWith("usb:") || FWB.touched) return;
+  try {
+    const d = await getJson(`/appendages${apQ(body)}`);
+    FWB.tick = new Set(unitsOf(d).filter(x => x.unit).map(x => x.unit));
+    FWB.touched = FWB.tick.size > 0;    // a release carries every kind; the robot's list is a build of its own
+    fwmPartsPaint();
+  } catch (e) { /* the list stays empty */ }
+}
+async function fwmKinds() {
+  FWB.kinds = {};
+  const base = $("fwmBase").value;
+  if (FWB.can && base) {
+    try { FWB.kinds = (await getJson(`/firmware/builds/kinds?base=${encodeURIComponent(base)}`)).kinds || {}; }
+    catch (e) { FWB.can = false; FWB.why = why(e); }
+  }
+  fwmPartsPaint();
+}
+async function fwmBuild() {
+  const kinds = fwmTicked(), base = $("fwmBase").value;
+  FWB.building = true; fwmBuildSay(); say("fwmMsg", "");
+  try {
+    const d = await (await post("/firmware/builds", { base, kinds })).json();
+    if (d.cached) {
+      FWB.building = false;
+      fwmBuilt(d.staged.version, `Already built here: ${d.staged.version}. Install sends it.`);
+      return;
+    }
+    fwmBuildWatch();
+  } catch (e) { FWB.building = false; say("fwmMsg", e.message, true); fwmBuildSay(); }
+}
+async function fwmBuildWatch() {
+  clearTimeout(FWB.timer);
+  FWB.building = true;
+  fwmBuildSay();
+  let j = null;
+  try { j = (await getJson("/firmware/builds/job?tail=14")).job; } catch (e) { /* the next look */ }
+  if (j) {
+    const done = j.state === "done", failed = j.state === "failed";
+    $("fwmBuildJob").innerHTML = `<div class="tiny">${done ? `Built ${escapeHtml(j.version)}.` : failed ? `It didn't build: ${escapeHtml(j.error)}`
+        : `${escapeHtml(j.step || j.state)}: ${j.progress}%`}</div>` +
+      `<progress max="100" value="${j.progress}" style="width:100%"></progress>` +
+      (j.log && j.log.length ? `<pre class="log tiny">${escapeHtml(j.log.join("\n"))}</pre>` : "");
+    if (done) { FWB.building = false; fwmBuilt(j.version, `Built ${j.version}. Install sends it.`); return; }
+    if (failed) { FWB.building = false; fwmBuildSay(); return; }
+  }
+  if ($("fwModal").classList.contains("open")) FWB.timer = setTimeout(fwmBuildWatch, 1500);
+  else FWB.building = false;
+}
+async function fwmBuilt(version, msg) {
+  FW.version = version; FWB.touched = false;
+  $("fwmTitle").textContent = `Install ${version}`;
+  say("fwmMsg", msg);
+  await loadFirmware();
+  fwmPaint();
 }
 async function installFirmware(version) {
   FW.version = version; FW.probe = null;
@@ -578,7 +733,6 @@ async function installFirmware(version) {
   ["fwmName", "fwmSsid", "fwmPass"].forEach(id => { $(id).value = ""; });
   ["fwmBench", "fwmReplace", "fwmSure"].forEach(id => { $(id).checked = false; });
   $("fwmJob").innerHTML = ""; say("fwmMsg", "");
-  fwmPartsPaint();
   modalOpen("fwModal");
   const [t, u] = await Promise.all([getJson("/bodies").catch(() => ({ bodies: [] })), getJson("/usb").catch(() => null)]);
   FW.bodies = t.bodies || []; FW.usb = u;
@@ -591,8 +745,9 @@ async function installFirmware(version) {
   }).join("") + ports.map(p => `<option value="usb:${escapeHtml(p.port)}">USB ${escapeHtml(p.port)} · ${p.body ? escapeHtml(p.body) : "new"}</option>`).join("");
   const can = [...pick.options].filter(o => !o.disabled).map(o => o.value);
   pick.value = can.includes(keep) ? keep : (FW.bodies.find(b => b.driven && b.url) || {}).name || can[0] || "";
-  if (!AP.data) getJson("/appendages").then(d => { AP.data = AP.data || d; fwmPartsPaint(); }).catch(() => {});
+  if (!AP.data) AP.data = await getJson("/appendages").catch(() => null);
   fwmPaint();
+  fwmBuildOpen();
 }
 
 const fwmUsb = () => $("fwmTo").value.startsWith("usb:") ? $("fwmTo").value.slice(4) : null;
@@ -632,6 +787,7 @@ async function fwmPaint() {
   const warn = !$("fwmTo").value ? "" : isDev(v) && !bench ? `${v} is a dev build, and ${who} isn't a bench body.`
              : !isDev(v) && bench ? `${v} is a release build, and ${who} is a bench body.` : "";
   $("fwmWarn").textContent = warn; $("fwmWarn").hidden = !warn;
+  if ($("fwmBuildSays")) fwmBuildSay();
 }
 
 async function fwmInstall() {
@@ -1515,7 +1671,7 @@ async function diagOpen() {
 // firmware/docs/appendages.md is the design. Each body has its own list here (?body=); "Send to the robot" makes
 // that list the robot's, and it restarts to read it. A list with pin problems is kept, so you can see what's
 // wrong, but it can't be sent. Against firmware from before the registry the robot reports nothing, and says why.
-const AP = { data: null, sel: null, level: 20, secs: 5, bodies: [], per: {}, diag: null, log: null, put: null };
+const AP = { data: null, sel: null, level: 20, secs: 5, bodies: [], per: {}, diag: null, log: null, put: null, kv: null };
 // 20: 1.6% of torch, inside what was comfortable in a dark room
 const apQ = body => body ? `?body=${encodeURIComponent(body)}` : "";
 const apUnit = id => ((AP.data && AP.data.catalogue) || {})[id];
@@ -1533,6 +1689,33 @@ async function apOpen() {
   AP.data = any; say("apMsg", "");
   if (!AP.sel || (!apUnit(AP.sel) && AP.sel !== "_other")) AP.sel = Object.keys(AP.data.catalogue)[0] || null;
   apPaint();
+  if (!AP.kv) apLoadKindVersions();
+}
+
+// Each kind is a component of the firmware with its own version (2 Dec 2026): the newest base this box can build
+// says which version it would put in, and each robot's own builtIn says what it carries now.
+async function apLoadKindVersions() {
+  try {
+    const b = await getJson("/firmware/builds");
+    if (b.can && b.bases.length) {
+      const base = b.bases[0], k = await getJson(`/firmware/builds/kinds?base=${encodeURIComponent(base.ref)}`);
+      AP.kv = { base: base.ref, kinds: k.kinds };
+    } else AP.kv = { why: b.why || "no base to build from" };
+  } catch (e) { AP.kv = { why: why(e) }; }
+  apPaint();
+}
+function apKindVersions(u) {
+  const kinds = [...new Set(u.parts.map(p => p.kind))];
+  if (!kinds.length) return "—";
+  const here = AP.kv && AP.kv.kinds
+    ? `${kinds.map(k => `${k} ${(AP.kv.kinds[k] || {}).version || "(not in it)"}`).join(", ")} in ${AP.kv.base}` : "";
+  const on = AP.bodies.map(b => {
+    const d = AP.per[b.name], bi = d && d.robot && d.robot.builtIn;
+    if (!Array.isArray(bi)) return null;
+    const got = kinds.map(k => { const x = bi.find(y => y.kind === k); return x ? `${k} ${x.version}` : null; }).filter(Boolean);
+    return `${b.name || "the robot"}: ${got.length ? got.join(", ") : "not built in"}`;
+  }).filter(Boolean);
+  return [here, on.length ? `on ${on.join("; ")}` : ""].filter(Boolean).join(" · ") || "comes with the firmware";
 }
 
 // Every body's units of one kind: [{body, x (from unitsOf)}].
@@ -1571,13 +1754,14 @@ function apPaint() {
       ["Plugs into", u.attach === "stack" ? "the stack, between the core and the body: no port, no pins" : `Port ${u.ports.join(" or ")}`],
       ["Its parts", u.parts.length ? u.parts.map(p => partRole(p.name, p.kind)).join(" + ") : "none the firmware drives"],
       ["Gives the robot", [...new Set([...(u.provides || []), ...u.parts.flatMap(p => p.provides || [])])].join(", ") || "—"],
-      ["Diagnostics", isFan(u) ? "speed and readings, on the driven body (the fan bench)" : acts.length ? (built ? acts.join(", ") : `${acts.join(", ")}, once the firmware has it`) : "none yet"],
+      ["Diagnostics", acts.length ? (built ? acts.join(", ") : `${acts.join(", ")}, once the firmware has it`) : "none yet"],
+      ["Version", apKindVersions(u)],
       ["Can be added", u.addable ? "yes" : u.why || "not yet"],
     ]);
     const ports = d.ports || {};
     $("apWiresT").hidden = !u.parts.length;
     $("apWires").innerHTML = u.parts.map(p => `<tr><td>${escapeHtml(p.name.replace("{name}", u.name))}</td>` +
-      `<td>${escapeHtml(partRole(p.name, p.kind))}</td><td>${escapeHtml(p.wire)}</td>` +
+      `<td>${escapeHtml(partRole(p.name, p.kind))}</td><td>${escapeHtml(p.wire || (u.attach === "stack" ? "the bus" : "—"))}</td>` +
       `<td class="num">${ports.A && ports.A[p.wire] != null ? "G" + ports.A[p.wire] : "—"}</td>` +
       `<td class="num">${ports.B && ports.B[p.wire] != null ? "G" + ports.B[p.wire] : "—"}</td></tr>`).join("");
   }
@@ -1586,7 +1770,7 @@ function apPaint() {
   // it on the driven body, so that's its row.
   let rows = apInstalled(AP.sel);
   const driven = AP.bodies.find(b => b.driven);
-  const fanRow = isFan(u) && driven;
+  const fanRow = isFan(u) && driven && !rows.length;   // the bench card, until a body's list carries the fan
   $("apOn").innerHTML = rows.map(({ b, x }, i) => `<tr>
       <td>${escapeHtml(b.name || "the robot")}${b.driven ? ' <span class="muted tiny">driven</span>' : ""}</td>
       <td>${escapeHtml(x.name)}</td><td>${escapeHtml(x.where || "—")}</td>
@@ -1702,17 +1886,34 @@ function apDiagPaint() {
         <label class="tiny">Seconds <input type="number" class="appin" data-k="secs" min="1" max="600" value="${AP.secs}"></label>
         <span class="spacer"></span><button class="btn" data-a="off">Off</button><button class="btn primary" data-a="on">On</button></div>`;
     }
-    const whyNot = !kind.built ? `The firmware has no ${(a || there || {}).kind} yet` : there ? "The robot refused it" : "The robot doesn't carry it: send it the list";
+    // A pixel (the Key's light) that's working: a colour and how long. It means something, it isn't a lamp,
+    // and every on ends by itself on the robot (2 Dec 2026: before this its buttons were drawn greyed, always).
+    if (there && there.ok && (a || there).kind === "pixel") {
+      return `<div class="bar" data-part="${escapeHtml(n)}" data-kind="pixel"><b class="tiny">${escapeHtml(n)}</b>
+        <label class="tiny">Colour <input type="color" data-k="colour" value="${AP.colour || "#c9a0dc"}"></label>
+        <label class="tiny">Seconds <input type="number" class="appin" data-k="secs" min="1" max="600" value="${AP.secs}"></label>
+        <span class="spacer"></span><button class="btn" data-a="off">Off</button><button class="btn primary" data-a="on">On</button></div>`;
+    }
+    const whyNot = !kind.built ? `The firmware has no ${(a || there || {}).kind} yet`
+      : there && there.ok ? "Works on the robot; this page has no controls for it yet"
+      : there ? "The robot refused it" : "The robot doesn't carry it: send it the list";
     return kind.actions.length ? `<div class="bar"><b class="tiny">${escapeHtml(n)}</b><span class="spacer"></span>` +
       kind.actions.map(k => `<button class="btn" disabled title="${escapeHtml(whyNot)}">${escapeHtml(k)}</button>`).join("") + "</div>" : "";
   }).join("");
   $("adActions").querySelectorAll(".bar[data-part]").forEach(row => {
     const v = k => row.querySelector(`[data-k="${k}"]`);
+    const pixel = row.dataset.kind === "pixel";
     const read = () => {
-      AP.level = Math.max(1, Math.min(100, Number(v("level").value) || 1));
+      if (!pixel) AP.level = Math.max(1, Math.min(100, Number(v("level").value) || 1));
+      else AP.colour = v("colour").value;
       AP.secs = Math.max(1, Math.min(600, Number(v("secs").value) || 5));
     };
-    row.querySelector('[data-a="on"]').onclick = () => { read(); apAct(row.dataset.part, { action: "on", level: AP.level, ms: AP.secs * 1000 }); };
+    const onBody = () => {
+      if (!pixel) return { action: "on", level: AP.level, ms: AP.secs * 1000 };
+      const hex = (AP.colour || "#c9a0dc").replace("#", ""), c = i => parseInt(hex.slice(i, i + 2), 16) || 0;
+      return { action: "on", r: c(0), g: c(2), b: c(4), ms: AP.secs * 1000 };
+    };
+    row.querySelector('[data-a="on"]').onclick = () => { read(); apAct(row.dataset.part, onBody()); };
     row.querySelector('[data-a="off"]').onclick = () => apAct(row.dataset.part, { action: "off" });
   });
   const states = parts.filter(p => p.there).map(p => ({ [p.n]: p.there.state || p.there }));
@@ -1775,7 +1976,8 @@ function apPutOpen() {
 }
 function apPutUnitPaint() {
   const u = apUnit($("apUnit").value);
-  $("apPort").innerHTML = (u ? u.ports : []).filter(p => p !== "C").map(p => `<option>${escapeHtml(p)}</option>`).join("");
+  $("apPort").innerHTML = u && u.attach === "stack" ? '<option value="">the stack (no port)</option>'
+    : (u ? u.ports : []).filter(p => p !== "C").map(p => `<option>${escapeHtml(p)}</option>`).join("");
   $("apUnitName").placeholder = u ? `${u.name} (its parts: ${u.parts.map(x => x.name.replace("{name}", u.name)).join(", ")})` : "";
 }
 function apPutBodyPaint() {
@@ -1795,7 +1997,7 @@ async function apAddUnit() {
   const body = AP.put.body, unit = $("apUnit").value, port = $("apPort").value, name = $("apUnitName").value.trim();
   try {
     AP.per[body] = await (await post(`/appendages/catalogue${apQ(body)}`, { unit, port, name })).json();
-    say("apPutMsg", `Added to ${body || "the robot"}'s list on Port ${port}. Nothing reaches the robot until you Send.`);
+    say("apPutMsg", `Added to ${body || "the robot"}'s list${port ? ` on Port ${port}` : ", in the stack"}. Nothing reaches the robot until you Send.`);
     $("apUnitName").value = "";
     apPutBodyPaint(); apPaint();
   } catch (e) { say("apPutMsg", e.message, true); }

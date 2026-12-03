@@ -34,7 +34,7 @@ def test_the_default_plan_is_clean_and_fits_the_budget():
     ({"name": "x", "kind": "flashlight", "pins": {"en": 8, "beam": 9}}, "no pin called 'beam'"),
     ({"name": "x", "kind": "flashlight", "pins": {"en": 49}}, "GPIO number"),
     ({"name": "x", "kind": "flashlight", "pins": {"en": True}}, "GPIO number"),
-    ({"name": "x", "kind": "fan", "pins": {"pwm": 10}, "opts": {"follows": "a b"}}, "without spaces"),
+    ({"name": "x", "kind": "switch", "pins": {"in": 10}, "opts": {"follows": "a b"}}, "without spaces"),
 ])
 def test_a_plan_that_isnt_one_is_refused_and_says_why(bad, says):
     with pytest.raises(ap.PlanError, match=says):
@@ -59,7 +59,7 @@ def test_a_stock_flashlight_has_no_dimming_line():
 
 
 def test_the_bodys_infrared_pins_are_not_free():
-    plan = [{"name": "fan", "kind": "fan", "on": True, "pins": {"pwm": 10}, "opts": {}},
+    plan = [{"name": "sw2", "kind": "switch", "on": True, "pins": {"in": 10}, "opts": {}},
             {"name": "sw", "kind": "switch", "on": True, "pins": {"in": 5}, "opts": {}}]
     assert ap.check(ap.clean_plan({"appendages": plan}))["problems"] == [
         "the base uses GPIO 5 (the body's infrared LED)", "the base uses GPIO 10 (the body's infrared receiver)"]
@@ -71,9 +71,9 @@ def test_the_default_plan_is_what_is_plugged_in():
 
 
 def test_what_goes_to_the_robot_is_the_ticked_ones_and_only_if_they_can_work():
-    off = {"name": "fan", "kind": "fan", "on": False, "pins": {"pwm": 1}, "opts": {}}
+    off = {"name": "sw", "kind": "switch", "on": False, "pins": {"in": 1}, "opts": {}}
     assert ap.robot_list(ap.clean_plan({"appendages": [_light("light", 9), off]})) == {"light": "flashlight en=9"}
-    with pytest.raises(ap.PlanError, match="the firmware has no fan yet"):
+    with pytest.raises(ap.PlanError, match="the firmware has no switch yet"):
         ap.robot_list(ap.clean_plan({"appendages": [_light("light", 9), dict(off, on=True)]}))
     with pytest.raises(ap.PlanError, match="a: GPIO 8 is claimed by a.en and b.en"):
         ap.robot_list(ap.clean_plan({"appendages": [_light("a", 8), _light("b", 8)]}))
@@ -93,8 +93,10 @@ def test_an_appendage_switched_off_claims_nothing():
 
 
 def test_the_card_line_is_what_the_firmware_will_read():
-    a = ap.clean_one({"name": "fan", "kind": "fan", "on": True, "pins": {"pwm": 10}, "opts": {"follows": "ears.temp"}})
-    assert ap.card_line(a) == "  fan: fan pwm=10 follows=ears.temp"
+    a = ap.clean_one({"name": "sw", "kind": "switch", "on": True, "pins": {"in": 10}, "opts": {"follows": "ears.temp"}})
+    assert ap.card_line(a) == "  sw: switch in=10 follows=ears.temp"
+    fan = ap.clean_one({"name": "fan", "kind": "fan", "on": True, "pins": {}, "opts": {"addr": "0x18"}})
+    assert ap.card_line(fan) == "  fan: fan addr=0x18"          # in the stack: no pins, its address
 
 
 # -- the routes ----------------------------------------------------------------------------------
@@ -156,7 +158,8 @@ def test_the_robots_own_list_is_passed_through_once_it_has_one(tmp_path):
     async def go(client, auth, state):
         return await (await client.get("/appendages", headers=auth)).json()
     body = _serve(tmp_path, go, robot_has_appendages=True)
-    assert body["robot"] == {"reported": True, "appendages": [{"name": "light_left", "kind": "flashlight", "ok": True}]}
+    assert body["robot"] == {"reported": True, "appendages": [{"name": "light_left", "kind": "flashlight", "ok": True}],
+                             "builtIn": None}      # firmware from before 2 Dec 2026 doesn't list its kinds
 
 
 def test_send_to_the_robot_saves_the_ticked_ones_and_restarts_it(tmp_path):
@@ -211,7 +214,7 @@ def test_the_catalogue_knows_the_key_and_the_dual_button():
     assert {"m5-unit-key", "m5-unit-dual-button"} <= set(units)
     assert {"m5-flashlight-u152", "m5-module-fan-v11", "m5-module-llm"} <= set(units)   # all five, Chad's list
     assert units["m5-flashlight-u152"]["addable"]
-    assert not units["m5-module-fan-v11"]["addable"] and "i2c kind" in units["m5-module-fan-v11"]["why"]
+    assert units["m5-module-fan-v11"]["addable"] and units["m5-module-fan-v11"]["attach"] == "stack"
     assert not units["m5-module-llm"]["addable"] and units["m5-module-llm"]["attach"] == "stack"
     key = units["m5-unit-key"]
     assert [(p["kind"], p["wire"]) for p in key["parts"]] == [("button", "white"), ("pixel", "yellow")]
@@ -236,10 +239,11 @@ def test_port_c_and_strangers_are_refused_plainly():
     assert "LLM module" in ap.check(ap.clean_plan({"appendages": bad}))["problems"][0]
 
 
-def test_the_flashlight_comes_from_the_catalogue_and_the_fan_and_module_say_why_not():
+def test_the_flashlight_and_the_fan_come_from_the_catalogue_and_the_module_says_why_not():
     assert ap.robot_list(ap.from_catalogue("m5-flashlight-u152", "B", "light")) == {"light": "flashlight en=9"}
-    with pytest.raises(ap.PlanError, match="i2c kind"):
-        ap.from_catalogue("m5-module-fan-v11", "A", "fan")
+    # the fan is in the stack (2 Dec 2026): no port, no pins, found at its bus address; the port is ignored
+    assert ap.robot_list(ap.from_catalogue("m5-module-fan-v11", "", "fan")) == {"fan": "fan addr=0x18"}
+    assert ap.robot_list(ap.from_catalogue("m5-module-fan-v11", "C", "fan")) == {"fan": "fan addr=0x18"}
     with pytest.raises(ap.PlanError, match="SerenGanglion"):
         ap.from_catalogue("m5-module-llm", "A", "llm")
 
@@ -251,3 +255,12 @@ def test_three_grove_units_on_two_ports_is_caught_before_it_reaches_the_robot():
     assert any("9" in p for p in ap.check(plan)["problems"])     # the flashlight and the red button both want G9
     with pytest.raises(ap.PlanError):
         ap.robot_list(plan)
+
+
+def test_a_kind_the_robots_build_doesnt_carry_is_named_before_it_goes():
+    plan = ap.clean_plan({"appendages": ap.from_catalogue("m5-module-fan-v11", "", "fan")
+                          + ap.from_catalogue("m5-flashlight-u152", "B", "light")})
+    built = [{"kind": "flashlight", "version": "1.0.0"}, {"kind": "button", "version": "1.0.0"}]
+    assert ap.missing_kinds(plan, built) == ["fan"]
+    assert ap.missing_kinds(plan, None) == []          # older firmware doesn't say: the robot refuses at boot
+    assert ap.missing_kinds(plan, built + [{"kind": "fan", "version": "1.0.0"}]) == []

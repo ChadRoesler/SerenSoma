@@ -98,6 +98,9 @@ class SomaConfig:
     partner: str = ""
     robot: RobotConfig = field(default_factory=RobotConfig)
     lodestar: LodestarConfig = field(default_factory=LodestarConfig)
+    # Firmware built here with a body's chosen appendages (builds.py): build.source (a git checkout of
+    # SerenSoma), build.toolchain (docker or local), build.image, build.idf_path. Blank source: no builds.
+    build: dict = field(default_factory=dict)
 
     @property
     def state(self) -> Path:
@@ -136,7 +139,7 @@ class SomaConfig:
             api_token=api, device_token=token_file("device_token"),
             robot_token=self.robot.auth.resolve(self.state / "control_token"), device_from=device_from,
             robot_token_file=_robot_token_file_for(self.robot.auth, self.state),
-            state=self.state, firmware_repo=self.firmware_repo,
+            state=self.state, firmware_repo=self.firmware_repo, build=dict(self.build),
             conversation=self.conversation, mouth=self.mouth, partner=self.partner,
             lodestar_url=lodestar_url.rstrip("/"), lodestar_token=lodestar_token)
 
@@ -214,6 +217,7 @@ def load_config(path: Optional[str] = None) -> SomaConfig:
     r = d.get("robot") if isinstance(d.get("robot"), dict) else {}
     cfg.robot = RobotConfig(url=str(r.get("url") or RobotConfig.url), auth=Pointer.from_dict(r),
                             device_from=[str(x) for x in (r.get("device_from") or [])])
+    cfg.build = dict(d["build"]) if isinstance(d.get("build"), dict) else {}
     lo = d.get("lodestar") if isinstance(d.get("lodestar"), dict) else {}
     cfg.lodestar = LodestarConfig(url=str(lo.get("url") or ""), auth=Pointer.from_dict(lo),
                                   symposium_yaml=str(lo.get("symposium_yaml") or LodestarConfig.symposium_yaml))

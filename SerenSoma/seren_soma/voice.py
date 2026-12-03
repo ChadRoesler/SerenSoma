@@ -55,11 +55,13 @@ def use_state(folder: Path) -> None:
 DEFAULT_SETTINGS = {
     # light: the ceiling on an appendage light's level (a flashlight). 28 is the top of what was
     # comfortable to have pointed at a person in a dark room (19 Nov 2026); night allows that and stops.
+    # fan: the ceiling on an appendage fan's speed (2 Dec 2026). 20 is about 48.6 dB by M5's sheet, and the
+    # fan sits next to the microphones (the catalogue's night ceiling for the Fan v1.1).
     # appendages: a ceiling per appendage, by name, {"light": 28, "fan": 20}. Only the ones someone has set:
     # an appendage left out holds the default its own file declares, on the robot, never "uncapped"
     # (docs/appendages.md, "Night ceilings"). `light` above is the first slice's and goes with it.
     "night": {"enabled": False, "start": "22:30", "end": "07:00", "dimmer": 15, "volume": 30, "brightness": 20,
-              "light": 28, "appendages": {}},
+              "light": 28, "fan": 20, "appendages": {}},
     # When the person's working: a fact about the house. Nothing here acts on it; SerenPsycheion reads it
     # and keeps a face's build-ups out of those hours.
     "work_hours": {"days": [0, 1, 2, 3, 4], "start": 8, "end": 17},
@@ -1311,7 +1313,8 @@ class Link:
             n = self.settings["night"]
             night = n["enabled"] and in_window(time.localtime(), n["start"], n["end"])
             # light: firmware from before the appendage registry ignores a key it doesn't know
-            cap = {"dimmer": n["dimmer"], "volume": n["volume"], "brightness": n["brightness"], "light": n["light"]}
+            cap = {"dimmer": n["dimmer"], "volume": n["volume"], "brightness": n["brightness"], "light": n["light"],
+                   "fan": n.get("fan", 20)}
             if n.get("appendages"):
                 cap["appendages"] = n["appendages"]   # by name; ignored by firmware that doesn't read the map yet
             body = {"night": cap if night else None}
@@ -1604,6 +1607,9 @@ def make_app(link: "Link", viewer_html: str = "") -> web.Application:
     link.bodies.add_routes(app)
     link.usb = UsbSetup(link, getattr(link.args, "state", STATE))
     link.usb.add_routes(app)
+    from .builds import BuildConfig, Builder, Builds
+    link.builder = Builder(getattr(link.args, "state", STATE), BuildConfig.from_dict(getattr(link.args, "build", {})))
+    Builds(link, link.builder).add_routes(app)
     if viewer_html:
         async def viewer(request):
             return web.Response(text=viewer_html, content_type="text/html",

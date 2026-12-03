@@ -418,8 +418,17 @@
       <p class="tiny warn">Setting it up wipes whatever is on it. Leave it plugged in until it says it's done.</p>
       <div id="fwmJob"></div>
     </div>
-    <h4>Appendages <span class="info" role="button" tabindex="0" aria-label="What's this?" data-tip="Coming with the appendage build work: pick the appendages here and the firmware is built with them in. For now a firmware carries what it was built with, and a robot's list is set on the Appendages tab."></span></h4>
-    <ul class="inv off" id="fwmParts"></ul>
+    <h4>Appendages <span class="info" role="button" tabindex="0" aria-label="What's this?" data-tip="Tick what this robot carries and Build it: this box compiles the firmware with those appendages in (a few minutes the first time, straight away when the same build is already here). Install then sends that build. Where each one is plugged in is set on the Appendages tab."></span></h4>
+    <div id="fwmBuild">
+      <label class="field"><span>Build on <span class="info" role="button" tabindex="0" aria-label="What's this?" data-tip="The firmware release (or the newest work, HEAD) the appendages are built into."></span></span><select id="fwmBase" onchange="fwmKinds()"></select></label>
+      <ul class="inv" id="fwmParts"></ul>
+      <div class="bar">
+        <span class="tiny muted" id="fwmBuildSays"></span>
+        <span class="spacer"></span>
+        <button class="btn" id="fwmBuildGo" onclick="fwmBuild()">Build it</button>
+      </div>
+      <div id="fwmBuildJob"></div>
+    </div>
     <div class="bar">
       <span class="spacer"></span>
       <button class="btn" onclick="modalClose('fwModal')">Cancel</button>

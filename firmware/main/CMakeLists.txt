@@ -299,6 +299,14 @@ if(CONFIG_IDF_TARGET_ESP32S3)
     list(APPEND SOURCES "${XIAOZHI_MAIN_DIR}/boards/common/esp32_camera.cc")
 endif()
 
+# The appendage kinds this build carries (root CMakeLists.txt, SOMA_APPENDAGES). Required by name: IDF
+# builds only what something requires. Each kind registers itself at start-up; the registry reads what did.
+idf_build_get_property(soma_appendage_kinds SOMA_APPENDAGE_KINDS)
+set(SOMA_APPENDAGE_COMPONENTS "")
+foreach(kind ${soma_appendage_kinds})
+    list(APPEND SOMA_APPENDAGE_COMPONENTS "appendage_${kind}")
+endforeach()
+
 idf_component_register(SRCS ${SOURCES}
                     EMBED_FILES ${LANG_SOUNDS} ${COMMON_SOUNDS}
                     INCLUDE_DIRS ${INCLUDE_DIRS}
@@ -331,6 +339,8 @@ idf_component_register(SRCS ${SOURCES}
                         mooncake
                         mooncake_log
                         smooth_ui_toolkit
+                        appendage_core
+                        ${SOMA_APPENDAGE_COMPONENTS}
                     )
 
 # The tailnet (hal_tailnet.cpp) needs microlink, but only when it is compiled
@@ -340,13 +350,18 @@ if(CONFIG_STACKCHAN_TAILNET)
     target_link_libraries(${COMPONENT_LIB} PRIVATE idf::microlink)
 endif()
 
+
+
 target_compile_features(${COMPONENT_LIB} PUBLIC cxx_std_23)
 target_compile_options(${COMPONENT_LIB} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-std=gnu++23>)
 
 # Use target_compile_definitions to define BOARD_TYPE, BOARD_NAME
-# If BOARD_NAME is empty, use BOARD_TYPE
+# BOARD_TYPE picks the board's code (xiaozhi's boards/m5stack-stack-chan) and stays. BOARD_NAME is only
+# what the robot calls itself: the boot screen's first line and its User-Agent are "<BOARD_NAME>/<version>"
+# (xiaozhi's SystemInfo::GetUserAgent, drawn by Application::Initialize). Chad, 2 Dec 2026: say what is
+# actually running, so "SerenSoma/1.0.0+3f2a9c1d", where the +hash is the appendage recipe of a Soma build.
 if(NOT BOARD_NAME)
-    set(BOARD_NAME ${BOARD_TYPE})
+    set(BOARD_NAME "SerenSoma")
 endif()
 target_compile_definitions(${COMPONENT_LIB}
                     PRIVATE BOARD_TYPE=\"${BOARD_TYPE}\" BOARD_NAME=\"${BOARD_NAME}\"

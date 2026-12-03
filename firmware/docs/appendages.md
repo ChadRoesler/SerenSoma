@@ -264,6 +264,31 @@ and goes away with it: a curve and a register list don't fit in 192 characters.
 - **A refused appendage is not an error for the robot.** It boots, and the appendage shows
   `ok: false` with the reason.
 
+## Built in: each kind its own component (2 Dec 2026)
+
+Chad's drawing (docs/ui/appendage-build.txt): the main firmware plus the checked appendage list
+makes the image, "recompiled with the selected appendage list on the fly". So:
+
+- **What** a robot can drive is the build's. Each kind is a component under `firmware/appendages/
+  appendage_<kind>/` with its own `version:` in its `idf_component.yml`, registering itself with the
+  registry at start-up. `SOMA_APPENDAGES=flashlight,fan,button,pixel` picks them; unset is all,
+  `none` is none. `GET /api/appendages` carries `builtIn`: `[{"kind", "version", "usage"}]`.
+- **Where** each one is plugged stays the saved list (this file's registry, below). A line of a kind
+  the build doesn't carry is refused at boot with the kinds it does carry; Soma refuses to send such
+  a list in the first place once the robot reports `builtIn`.
+- **The fan** arrived as a kind that day: `fan: fan [addr=0x18]`, the Module Fan v1.1 in the stack on
+  the internal bus, no pins. on (30%), off, level (1 to 100), read (RPM, PWM rate); every on ends by
+  itself (5 minutes by default, 10 at most); off at boot; night's own `fan` ceiling (Soma's default 20).
+  The bench I2C route stays, for bench work.
+- **Soma builds them** (seren_soma/builds.py): the Install modal's appendage list and Build button.
+  A recipe is (commit, kinds and versions, toolchain); its 8-character hash names the image
+  `<base>+<hash>`, which is also what the robot reports, so its Status line reads back to the recipe.
+  Only committed refs are built (git archive), so a builder's own sdkconfig.defaults.local never ends
+  up in an image. One build at a time, at the lowest CPU share; the same recipe twice is served from
+  the cache.
+
+firmware/appendages/README.md has how to write a kind of your own.
+
 ## The flashlight (M5 Unit FlashLight, U152)
 
 From the AW3641E datasheet (`WrensRoom/stackChanDocs/FLASHLEDDRIVER_2019-07-01.pdf`) and M5's driver

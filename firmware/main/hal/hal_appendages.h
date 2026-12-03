@@ -26,6 +26,12 @@
  *       red:       button pin=9
  *       blue:      button pin=8
  * Free pins: 1, 2 (Port A) and 8, 9 (Port B). 17 and 18 are the LLM module's serial link.
+ *
+ * 2 Dec 2026: each kind is its own component under firmware/appendages/, with its own version, and a
+ * build carries the kinds it was asked for (SOMA_APPENDAGES). "fan" arrived that day: an M5 Module
+ * Fan v1.1 in the stack, on the internal bus, no pins:
+ *       fan: fan [addr=0x18]
+ * A line of a kind this build doesn't carry is refused at boot, naming the kinds it does carry.
  */
 #pragma once
 #include <cstdint>
@@ -52,5 +58,11 @@ cJSON* events(uint32_t after);
 
 /** @brief The night ceiling on a light's level, 0 to 100. 100 is no ceiling. Not saved. */
 void set_light_cap(int level);
+
+/** @brief The night ceiling on a fan's speed, 0 to 100. 100 is no ceiling. Not saved. */
+void set_fan_cap(int level);
+
+/** @brief The kinds this build carries, with their versions: [{"kind", "version", "usage"}]. */
+cJSON* built_in();
 
 }  // namespace appendages

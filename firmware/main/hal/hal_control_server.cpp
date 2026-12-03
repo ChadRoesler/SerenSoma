@@ -69,6 +69,7 @@
 #include "hal_appendages.h"
 #include "sd_assets.h"
 #include "hal.h"
+#include <wifi_manager.h>
 #include <mooncake_log.h>
 #include <sdkconfig.h>
 
@@ -205,6 +206,7 @@ struct NightCap_t {
     int volume     = 100;
     int brightness = 100;
     int light      = 100;  // appendage lights (a flashlight's level); 100 when the sender doesn't say
+    int fan        = 100;  // an appendage fan's speed (2 Dec 2026); 100 when the sender doesn't say
 };
 NightCap_t _night;
 int _applied_volume     = -1;
@@ -248,6 +250,7 @@ void add_settings(cJSON* root)
         cJSON_AddNumberToObject(n, "volume", _night.volume);
         cJSON_AddNumberToObject(n, "brightness", _night.brightness);
         cJSON_AddNumberToObject(n, "light", _night.light);
+        cJSON_AddNumberToObject(n, "fan", _night.fan);
     } else {
         cJSON_AddNullToObject(s, "night");
     }
@@ -283,10 +286,12 @@ esp_err_t handle_settings(httpd_req_t* req)
             _night.volume     = uitk::clamp(json_int(night, "volume", 100), 0, 100);
             _night.brightness = uitk::clamp(json_int(night, "brightness", 100), 0, 100);
             _night.light      = uitk::clamp(json_int(night, "light", 100), 0, 100);
+            _night.fan        = uitk::clamp(json_int(night, "fan", 100), 0, 100);
         } else if (cJSON_IsNull(night) || cJSON_IsFalse(night)) {
             _night.on = false;
         }
         appendages::set_light_cap(_night.on ? _night.light : 100);
+        appendages::set_fan_cap(_night.on ? _night.fan : 100);
         cJSON_Delete(body);
     }
     apply_settings();
@@ -307,6 +312,16 @@ esp_err_t handle_status(httpd_req_t* req)
     cJSON_AddStringToObject(root, "firmware", FIRMWARE_VERSION);
     cJSON_AddNumberToObject(root, "uptimeMs", static_cast<double>(esp_timer_get_time() / 1000));
     cJSON_AddStringToObject(root, "resetReason", reset_reason_name());
+    {
+        // The network it's on, and how well it hears it (2 Dec 2026: the Status card showed "-" for Wi-Fi).
+        // rssi is the same reading the signal icon uses (hal_network.cpp: -65 and up good, -75 and up ok).
+        auto& wifi = WifiManager::GetInstance();
+        if (!wifi.IsConfigMode() && wifi.IsConnected()) {
+            cJSON* w = cJSON_AddObjectToObject(root, "wifi");
+            cJSON_AddStringToObject(w, "ssid", wifi.GetSsid().c_str());
+            cJSON_AddNumberToObject(w, "rssi", wifi.GetRssi());
+        }
+    }
     {
         // what each LED was last told to show, rrggbb from LED 0: lets a test read the rails
         char leds[12 * 6 + 1] = {0};
@@ -1417,6 +1432,8 @@ esp_err_t handle_appendages(httpd_req_t* req)
     cJSON* root = cJSON_CreateObject();
     cJSON_AddBoolToObject(root, "ok", true);
     cJSON_AddItemToObject(root, "appendages", appendages::list());
+    // The kinds this build carries and their versions (2 Dec 2026): what Soma checks a list against.
+    cJSON_AddItemToObject(root, "builtIn", appendages::built_in());
     return send_json(req, root);
 }
 

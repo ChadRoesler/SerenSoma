@@ -55,8 +55,11 @@ class Staged:
     file: str            # under <state>/firmware
     size: int
     sha256: str
-    source: str          # "release fw-v0.1.1" or "uploaded"
+    source: str          # "release fw-v0.1.1", "uploaded", or "built: fw-v1.0.0 + fan 1.0.0"
     staged_at: float
+    # A build of this box's own (builds.py, 2 Dec 2026): its base, commit, kinds and their versions,
+    # toolchain and hash. None for a release or an upload.
+    recipe: Optional[dict] = None
 
 
 def firmware_dir(state: Path) -> Path:
@@ -101,7 +104,9 @@ def staged(state: Path) -> list[Staged]:
     except (OSError, ValueError):
         return []
     d = firmware_dir(state)
-    out = [Staged(**r) for r in rows if isinstance(r, dict) and (d / str(r.get("file", ""))).is_file()]
+    fields = set(Staged.__dataclass_fields__)
+    out = [Staged(**{k: v for k, v in r.items() if k in fields}) for r in rows
+           if isinstance(r, dict) and (d / str(r.get("file", ""))).is_file()]
     return sorted(out, key=lambda s: s.staged_at, reverse=True)
 
 
@@ -110,7 +115,7 @@ def find(state: Path, version: str) -> Optional[Staged]:
     return next((s for s in staged(state) if s.version == v), None)
 
 
-def stage_bytes(state: Path, version: str, data: bytes, source: str) -> Staged:
+def stage_bytes(state: Path, version: str, data: bytes, source: str, recipe: Optional[dict] = None) -> Staged:
     """Keep an image under <state>/firmware as soma-<version>.bin, replacing one of that version.
     Nothing else is dropped to make room: an image leaves only when someone removes it (``unstage``).
     It used to keep the newest three, and on 18 Nov 2026 a third bench build would have deleted the
@@ -127,7 +132,7 @@ def stage_bytes(state: Path, version: str, data: bytes, source: str) -> Staged:
         pass
     os.replace(tmp, d / name)
     entry = Staged(version=v, file=name, size=len(data), sha256=hashlib.sha256(data).hexdigest(),
-                   source=source, staged_at=time.time())
+                   source=source, staged_at=time.time(), recipe=recipe)
     rows = [s for s in staged(state) if s.version != v]
     rows.insert(0, entry)
     _write_index(state, rows)

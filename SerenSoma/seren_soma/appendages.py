@@ -55,11 +55,12 @@ KINDS: dict[str, dict] = {
                 "torch. Every on ends by itself.",
     },
     "fan": {
-        "title": "Fan", "how": "described", "built": False,
-        "pins": {"pwm": "speed, through a transistor"}, "required": ["pwm"], "shareable": [],
-        "power": "depends on the fan; never from the pin directly",
-        "actions": ["speed", "follow"],
-        "test": "Ramps 0 to 100% and back; reports duty (and RPM if it has a tach).",
+        "title": "Fan (M5 Module Fan v1.1, in the stack, on the internal bus)", "how": "compiled", "built": True,
+        "pins": {}, "required": [], "shareable": [],
+        "power": "5 V: 14 mA at 20%, 56 mA at 60%, 125 mA at 100% (M5's sheet)",
+        "actions": ["on", "off", "level", "read"],
+        "test": "On at a level for a few seconds and read its RPM (20% gave 3,720 RPM on 19 Nov 2026). Every on "
+                "ends by itself, five minutes by default; night holds it to its own ceiling.",
     },
     "button": {
         "title": "Button (a switch to ground, M5's units: Key, Dual Button)", "how": "described", "built": True,
@@ -183,6 +184,15 @@ def robot_list(plan: list[dict]) -> dict:
     return {a["name"]: card_value(a) for a in plan if a["on"]}
 
 
+def missing_kinds(plan: list[dict], built_in) -> list[str]:
+    """The ticked kinds a robot's build doesn't carry, by its own builtIn list ([{"kind", "version"}]).
+    None (firmware from before 2 Dec 2026 doesn't say) checks nothing: the robot still refuses at boot."""
+    if not isinstance(built_in, list):
+        return []
+    have = {b.get("kind") for b in built_in if isinstance(b, dict)}
+    return sorted({a["kind"] for a in plan if a["on"]} - have)
+
+
 def check(plan: list[dict]) -> dict:
     """What the registry would say about this plan at boot, for the appendages switched on: who holds
     each pin, which claims it would refuse, and how much of the free pin budget is used."""
@@ -238,10 +248,11 @@ def catalogue() -> dict[str, dict]:
         # fan, flashlight, Dual Button, Key). Only one with parts the firmware drives can be added; the rest say why.
         out[f.name.removesuffix(".appendage.yaml")] = {
             "title": d.get("title", f.name), "name": d.get("name", "unit"),
-            "attach": d.get("attach", "port"), "ports": d.get("ports", list(PORT_WIRES)) if parts else [],
+            "attach": d.get("attach", "port"),
+            "ports": (d.get("ports", list(PORT_WIRES)) if d.get("attach", "port") == "port" else []) if parts else [],
             "addable": bool(parts) and not d.get("needs"), "why": d.get("needs"),
             "provides": d.get("provides", []),
-            "parts": [{"name": p["name"], "kind": p["kind"], "wire": p["wire"], "opts": p.get("opts", {}),
+            "parts": [{"name": p["name"], "kind": p["kind"], "wire": p.get("wire"), "opts": p.get("opts", {}),
                        "provides": p.get("provides", [])} for p in parts]}
     return out
 
@@ -254,17 +265,21 @@ def from_catalogue(unit: str, port: str, name: str) -> list[dict]:
     u = units[unit]
     if not u["addable"]:
         raise PlanError(f"a {u['title']} can't be added to the list: {u['why'] or 'it has no parts the firmware drives'}")
-    if port not in PORT_WIRES:
-        raise PlanError(f"port is one of {', '.join(PORT_WIRES)}: C is the LLM module's serial link")
-    if port not in u["ports"]:
-        raise PlanError(f"a {u['title']} doesn't go on Port {port} (it takes {', '.join(u['ports'])})")
+    stacked = u["attach"] == "stack"     # a module in the stack (the fan): found on the bus, no port
+    if not stacked:
+        if port not in PORT_WIRES:
+            raise PlanError(f"port is one of {', '.join(PORT_WIRES)}: C is the LLM module's serial link")
+        if port not in u["ports"]:
+            raise PlanError(f"a {u['title']} doesn't go on Port {port} (it takes {', '.join(u['ports'])})")
     name = name or u["name"]
     entries = []
     for part in u["parts"]:
-        role = next(iter(KINDS[part["kind"]]["pins"]))
+        pins = {}
+        if not stacked:
+            role = next(iter(KINDS[part["kind"]]["pins"]))
+            pins = {role: PORT_WIRES[port][part["wire"]]}
         entries.append(clean_one({"name": part["name"].replace("{name}", name), "kind": part["kind"], "on": True,
-                                  "pins": {role: PORT_WIRES[port][part["wire"]]},
-                                  "opts": {k: str(v) for k, v in part["opts"].items()}}))
+                                  "pins": pins, "opts": {k: str(v) for k, v in part["opts"].items()}}))
     return entries
 
 
@@ -312,7 +327,10 @@ class Appendages:
                     return {"reported": False, "why": "this firmware has no appendages yet: it needs a build with the registry"}
                 if r.status != 200:
                     return {"reported": False, "why": f"the robot answered {r.status}"}
-                return {"reported": True, "appendages": (await r.json()).get("appendages", [])}
+                got = await r.json()
+                # builtIn (2 Dec 2026): the kinds this robot's build carries, with their versions. Older
+                # firmware doesn't say, and then nothing is checked against it.
+                return {"reported": True, "appendages": got.get("appendages", []), "builtIn": got.get("builtIn")}
         except (ClientError, asyncio.TimeoutError, ValueError) as e:
             return {"reported": False, "why": f"the robot didn't answer: {e or type(e).__name__}"}
 
@@ -395,6 +413,10 @@ class Appendages:
             lines = robot_list(plan)
         except PlanError as e:
             raise web.HTTPBadRequest(text=str(e))
+        missing = missing_kinds(plan, (await self.robot(t)).get("builtIn"))
+        if missing:
+            raise web.HTTPBadRequest(text=f"{t['name']}'s firmware doesn't carry {', '.join(missing)}: build one "
+                                          "with it on the Firmware tab, or untick it")
         status, answer = await self._to_robot(t, "/api/config", {"appendages": lines, "reboot": True})
         if status == 404:
             raise web.HTTPBadGateway(text="this robot's firmware has no /api/config: update it first")
