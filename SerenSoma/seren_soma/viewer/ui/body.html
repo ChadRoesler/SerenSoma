@@ -65,11 +65,37 @@
   <button class="subtab" data-sub="voice" onclick="showSub('voice')">Voice</button>
   <button class="subtab" data-sub="servos" onclick="showSub('servos')">Servos</button>
   <button class="subtab" data-sub="lights" onclick="showSub('lights')">Lights</button>
+  <button class="subtab" data-sub="camera" onclick="showSub('camera')">Camera</button>
   <button class="subtab" data-sub="touch" onclick="showSub('touch')">Touch</button>
   <button class="subtab" data-sub="power" onclick="showSub('power')">Power</button>
 </nav>
 <div class="dgpane card">
 <p class="dgnote tiny" id="dgNote" hidden></p>
+
+<!-- Camera (Chad, 7 Dec 2026, after the first headlight: "a good point of diagnostics for camera"). -->
+<div class="subview" id="camera">
+  <div class="card">
+    <h3>The camera <span class="info" role="button" tabindex="0" aria-label="What's this?" data-tip="Off until something asks. A picture turns it on for that one frame, red on both sides while it is, then off again. The picture stays in this page: Soma keeps nothing. While it's on it takes about 36 KB of the robot's scarcest memory, shown below."></span></h3>
+    <div class="row">
+      <button class="btn" id="cmProbe">Test it</button>
+      <span class="info" role="button" tabindex="0" aria-label="What's this?" data-tip="Turns the camera on, takes a frame and measures it, and sends no picture anywhere: just its size and the memory it took."></span>
+      <span class="spacer"></span>
+      <label class="tiny" id="cmLightRow" hidden><input type="checkbox" id="cmLight"> with the headlight at
+        <input type="number" class="appin" id="cmLevel" min="1" max="100" value="20"></label>
+      <button class="btn primary" id="cmShoot">Take a picture</button>
+    </div>
+    <p class="tiny" style="color:var(--danger)">Taking a picture shows whoever is in front of the robot. The red lights say so while it's on.</p>
+    <div class="facts" id="cmFacts"></div>
+    <div class="msg tiny" id="cmMsg"></div>
+    <div class="screen" id="cmShot" hidden>
+      <img id="cmImg" alt="what the camera saw" style="width:min(100%,640px);image-rendering:pixelated;border:1px solid var(--border);border-radius:8px">
+      <div class="side">
+        <div class="facts" id="cmSeen"></div>
+        <div class="row"><button class="btn" id="cmSave">Save it</button><button class="btn" id="cmForget">Forget it</button></div>
+      </div>
+    </div>
+  </div>
+</div>
 
 <div class="subview" id="touch">
   <div class="card">

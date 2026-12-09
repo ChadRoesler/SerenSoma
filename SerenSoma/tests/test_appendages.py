@@ -264,3 +264,13 @@ def test_a_kind_the_robots_build_doesnt_carry_is_named_before_it_goes():
     assert ap.missing_kinds(plan, built) == ["fan"]
     assert ap.missing_kinds(plan, None) == []          # older firmware doesn't say: the robot refuses at boot
     assert ap.missing_kinds(plan, built + [{"kind": "fan", "version": "1.0.0"}]) == []
+
+
+def test_the_proto_back_port_is_port_b_by_another_door():
+    # Chad's back-facing Grove socket on a Proto 13.2 (6 Dec 2026): jumpered to the holes printed G26/G36,
+    # which on a CoreS3 are G9/G8. A headlight there is on G9, and a second unit in the plate's Port B clashes.
+    assert ap.robot_list(ap.from_catalogue("m5-flashlight-u152", "Back", "headlight")) == {"headlight": "flashlight en=9"}
+    assert "Back" in ap.catalogue()["m5-unit-key"]["ports"]
+    both = ap.clean_plan({"appendages": ap.from_catalogue("m5-flashlight-u152", "Back", "headlight")
+                          + ap.from_catalogue("m5-unit-dual-button", "B", "buttons")})
+    assert any("GPIO 9" in p for p in ap.check(both)["problems"])

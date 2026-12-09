@@ -39,6 +39,11 @@ BASE_PINS.update({17: "the LLM module's serial link (Port C)", 18: "the LLM modu
 # and white; M5's pin tables list them in that order (yellow first). Port B was measured on 18 Nov 2026
 # (yellow G9, white G8). Port A is from M5's CoreS3 table (yellow G2, white G1): a press shows which it is.
 PORT_WIRES: dict[str, dict[str, int]] = {"A": {"yellow": 2, "white": 1}, "B": {"yellow": 9, "white": 8}}
+# "Back": Chad's back-facing Grove socket on a Module13.2 Proto in the stack (6 Dec 2026, wrenbody-beta), jumpered
+# to the M-Bus holes printed G26 and G36, which on a CoreS3 are G9 and G8. It is Port B by another door: the same
+# two GPIOs, so the pin check refuses a unit in Back and another in the plate's Port B at once. Any unit that
+# takes Port B takes Back too.
+PORT_WIRES["Back"] = dict(PORT_WIRES["B"])
 
 # The kinds. "described": wired by a line of config, built from primitives the firmware carries.
 # "compiled": a driver with its own protocol, built in from the Firmware tab. "built": the firmware
@@ -244,12 +249,15 @@ def catalogue() -> dict[str, dict]:
         except (OSError, yaml.YAMLError):
             continue
         parts = d.get("parts") if isinstance(d.get("parts"), list) else []
+        ports = list(d.get("ports", list(PORT_WIRES)))
+        if "B" in ports and "Back" not in ports:
+            ports.append("Back")                 # the Proto's back door is Port B's wires (see PORT_WIRES)
         # Every unit is listed, so the list of what a robot can carry is whole (Chad, 30 Nov 2026: LLM module,
         # fan, flashlight, Dual Button, Key). Only one with parts the firmware drives can be added; the rest say why.
         out[f.name.removesuffix(".appendage.yaml")] = {
             "title": d.get("title", f.name), "name": d.get("name", "unit"),
             "attach": d.get("attach", "port"),
-            "ports": (d.get("ports", list(PORT_WIRES)) if d.get("attach", "port") == "port" else []) if parts else [],
+            "ports": (ports if d.get("attach", "port") == "port" else []) if parts else [],
             "addable": bool(parts) and not d.get("needs"), "why": d.get("needs"),
             "provides": d.get("provides", []),
             "parts": [{"name": p["name"], "kind": p["kind"], "wire": p.get("wire"), "opts": p.get("opts", {}),

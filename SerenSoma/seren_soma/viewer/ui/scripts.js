@@ -1,3 +1,5 @@
+// A port's name for people: "Port A", or "the back socket (Proto)" for the Proto's back door onto Port B.
+const portLabel = p => p === "Back" ? "the back socket (Proto)" : `Port ${p}`;
 // ── SerenSoma: the bodies, their firmware and parts, and a log for whoever's helping ──
 const $ = id => document.getElementById(id);
 function why(e) { return /^401/.test(e.message) ? "This page needs the body's token (🔑 Token, top right). It's the file 'token' in the state folder." : e.message; }
@@ -242,7 +244,9 @@ function portOf(ap, names) {
     const e = (ap.plan || []).find(x => x.name === n);
     if (!e) continue;
     const pins = Object.values(e.pins || {});
-    for (const g of pins) for (const [p, wires] of Object.entries(ports)) if (Object.values(wires).includes(g)) return `Port ${p}`;
+    // Back (the Proto socket) shares Port B's wires, so a unit on G9/G8 can be in either door (6 Dec 2026).
+    for (const g of pins) { const on = Object.entries(ports).filter(([, w]) => Object.values(w).includes(g)).map(([p]) => p);
+      if (on.length) return on.length > 1 ? `Port ${on.filter(p => p !== "Back").join("/")} or Back` : portLabel(on[0]); }
     if (pins.length) return pins.map(g => `G${g}`).join(" ");
   }
   return "";
@@ -1608,13 +1612,13 @@ document.addEventListener("DOMContentLoaded", () => {
 
 // ── Diagnostics: the stock body's five benches under one tab ─────────
 // Which one was open last is the reader's choice, and is remembered.
-const SUBS = ["voice", "servos", "lights", "touch", "power"];
+const SUBS = ["voice", "servos", "lights", "camera", "touch", "power"];
 function showSub(id) {
   document.querySelectorAll(".subtabs .subtab").forEach(b => b.classList.toggle("active", b.dataset.sub === id));
   document.querySelectorAll(".subview").forEach(v => v.classList.toggle("active", v.id === id));
   try { localStorage.setItem("soma_diag_sub", id); } catch (e) { /* fine */ }
   dgNote(id);
-  if (id === "voice") { if (DG.driven) voiceOpen(); } else benchOpen();
+  if (id === "voice") { if (DG.driven) voiceOpen(); } else if (id === "camera") camOpen(); else benchOpen();
 }
 
 // Which body the benches talk to (docs/ui/diagnostics.txt: "Body ⏷"). The driven one goes through /bench, as
@@ -1634,6 +1638,7 @@ function dgStop() {
   if (SV.on) servoWatch(false);
   if (PW.on) { PW.on = false; $("pwWatch").textContent = "Start watching"; }
   PW.rows = [];
+  if (typeof camForget === "function") camForget();   // a picture of one body never shows under another
 }
 // quiet: diagOpen is choosing the body and shows the section itself.
 function dgPick(name, quiet) {
@@ -1666,6 +1671,79 @@ async function diagOpen() {
   } catch (e) { DG.list = []; DG.body = ""; DG.driven = true; $("dgBody").innerHTML = '<option>the robot</option>'; }
   showSub(id);
 }
+
+// ── Diagnostics: the camera (7 Dec 2026) ─────────────────────────────
+// Through /robots/<name>/api/photo, which adds that robot's token. ?probe=1 measures a frame and sends none.
+// A picture lives only in this page (an object URL) until Save; Soma keeps nothing. If the body has a working
+// flashlight (the headlight), it can light the shot: on for a few seconds at the level asked, then off by itself.
+const CM = { url: null, light: null };
+const camPath = q => DG.body ? `/robots/${encodeURIComponent(DG.body)}/api/photo${q || ""}` : `/bench/photo${q || ""}`;
+const kb = n => `${(n / 1024).toFixed(1)} KB`;
+async function camOpen() {
+  CM.light = null;
+  $("cmLightRow").hidden = true;
+  if (!DG.body) return;
+  try {
+    const d = await getJson(`/appendages${apQ(DG.body)}`);
+    const lit = ((d.robot || {}).appendages || []).find(a => a.kind === "flashlight" && a.ok);
+    if (lit) { CM.light = lit.name; $("cmLightRow").hidden = false; $("cmLightRow").title = `${lit.name}, a flashlight on ${DG.body}`; }
+  } catch (e) { /* no list, no light: the camera still works */ }
+}
+function camForget() {
+  if (CM.url) URL.revokeObjectURL(CM.url);
+  CM.url = null; $("cmImg").removeAttribute("src"); $("cmShot").hidden = true; $("cmSeen").innerHTML = "";
+}
+async function camProbe() {
+  say("cmMsg", "Testing: the red lights are on for a moment…");
+  try {
+    const p = await getJson(camPath("?probe=1"));
+    $("cmFacts").innerHTML = facts([
+      ["Works", p.ok ? "yes" : "no"], ["Size", `${p.width} × ${p.height}`], ["One frame", kb(p.jpegBytes)],
+      ["Memory while on", kb(p.heapWhileOn)], ["Memory after", kb(p.heapAfter)]]);
+    say("cmMsg", p.jpegBytes < 4000 ? "It works. That frame was tiny, which usually means it's dark in front of it." : "It works.");
+  } catch (e) { say("cmMsg", why(e), true); }
+}
+async function camShoot() {
+  const lightIt = CM.light && $("cmLight").checked;
+  const level = Math.max(1, Math.min(100, Number($("cmLevel").value) || 20));
+  try {
+    if (lightIt) {
+      say("cmMsg", `Headlight on at ${level}…`);
+      await call(`/appendages/${encodeURIComponent(CM.light)}${apQ(DG.body)}`, { method: "POST",
+        headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "on", level, ms: 6000 }) });
+      await new Promise(r => setTimeout(r, 400));        // let the light settle before the frame
+    }
+    say("cmMsg", "Taking it: the red lights are on…");
+    const blob = await (await call(camPath(""), {})).blob();
+    camForget();
+    CM.url = URL.createObjectURL(blob);
+    const img = $("cmImg");
+    img.onload = () => {
+      // How bright the frame is, by eye: the mean of its pixels, read from the picture in this page.
+      const c = document.createElement("canvas"); c.width = img.naturalWidth; c.height = img.naturalHeight;
+      const g = c.getContext("2d"); g.drawImage(img, 0, 0);
+      const px = g.getImageData(0, 0, c.width, c.height).data; let sum = 0;
+      for (let i = 0; i < px.length; i += 4) sum += 0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2];
+      const mean = sum / (px.length / 4), pct = Math.round(mean / 255 * 100);
+      $("cmSeen").innerHTML = facts([["Size", `${img.naturalWidth} × ${img.naturalHeight}, ${kb(blob.size)}`],
+        ["Brightness", `${pct}% ${pct < 8 ? "(too dark to see much)" : pct < 25 ? "(dim)" : pct > 80 ? "(washed out)" : "(fine)"}`],
+        ["Light", lightIt ? `${CM.light} at ${level}` : "none"], ["Taken", new Date().toLocaleTimeString()]]);
+    };
+    img.src = CM.url; $("cmShot").hidden = false;
+    say("cmMsg", "Here it is. It's only in this page: Save it to keep it.");
+    if (lightIt) call(`/appendages/${encodeURIComponent(CM.light)}${apQ(DG.body)}`, { method: "POST",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "off" }) }).catch(() => {});
+  } catch (e) { say("cmMsg", why(e), true); }
+}
+document.addEventListener("DOMContentLoaded", () => {
+  $("cmProbe").onclick = camProbe; $("cmShoot").onclick = camShoot; $("cmForget").onclick = camForget;
+  $("cmSave").onclick = () => {
+    if (!CM.url) return;
+    const a = Object.assign(document.createElement("a"), { href: CM.url,
+      download: `${DG.body || "robot"}-${new Date().toISOString().replace(/[:.]/g, "-")}.jpg` });
+    document.body.append(a); a.click(); a.remove();
+  };
+});
 
 // ── Appendages (docs/ui/appendages.txt): the kinds on the left; what one is and every body it's on, on the right ──
 // firmware/docs/appendages.md is the design. Each body has its own list here (?body=); "Send to the robot" makes
@@ -1751,7 +1829,7 @@ function apPaint() {
     const acts = [...new Set(u.parts.flatMap(p => (kinds[p.kind] || {}).actions || []))];
     const built = u.parts.length && u.parts.every(p => (kinds[p.kind] || {}).built);
     $("apInfo").innerHTML = facts([
-      ["Plugs into", u.attach === "stack" ? "the stack, between the core and the body: no port, no pins" : `Port ${u.ports.join(" or ")}`],
+      ["Plugs into", u.attach === "stack" ? "the stack, between the core and the body: no port, no pins" : u.ports.map(portLabel).join(" or ")],
       ["Its parts", u.parts.length ? u.parts.map(p => partRole(p.name, p.kind)).join(" + ") : "none the firmware drives"],
       ["Gives the robot", [...new Set([...(u.provides || []), ...u.parts.flatMap(p => p.provides || [])])].join(", ") || "—"],
       ["Diagnostics", acts.length ? (built ? acts.join(", ") : `${acts.join(", ")}, once the firmware has it`) : "none yet"],
@@ -1977,7 +2055,7 @@ function apPutOpen() {
 function apPutUnitPaint() {
   const u = apUnit($("apUnit").value);
   $("apPort").innerHTML = u && u.attach === "stack" ? '<option value="">the stack (no port)</option>'
-    : (u ? u.ports : []).filter(p => p !== "C").map(p => `<option>${escapeHtml(p)}</option>`).join("");
+    : (u ? u.ports : []).filter(p => p !== "C").map(p => `<option value="${escapeHtml(p)}">${escapeHtml(portLabel(p))}</option>`).join("");
   $("apUnitName").placeholder = u ? `${u.name} (its parts: ${u.parts.map(x => x.name.replace("{name}", u.name)).join(", ")})` : "";
 }
 function apPutBodyPaint() {
@@ -1997,7 +2075,7 @@ async function apAddUnit() {
   const body = AP.put.body, unit = $("apUnit").value, port = $("apPort").value, name = $("apUnitName").value.trim();
   try {
     AP.per[body] = await (await post(`/appendages/catalogue${apQ(body)}`, { unit, port, name })).json();
-    say("apPutMsg", `Added to ${body || "the robot"}'s list${port ? ` on Port ${port}` : ", in the stack"}. Nothing reaches the robot until you Send.`);
+    say("apPutMsg", `Added to ${body || "the robot"}'s list${port ? ` on ${portLabel(port)}` : ", in the stack"}. Nothing reaches the robot until you Send.`);
     $("apUnitName").value = "";
     apPutBodyPaint(); apPaint();
   } catch (e) { say("apPutMsg", e.message, true); }
