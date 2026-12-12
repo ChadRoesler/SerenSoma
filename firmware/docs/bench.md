@@ -131,7 +131,7 @@ settings.
 Any of these, then answers as GET does:
 
 | | |
-|---|---|
+| --- | --- |
 | `"lock": true` | Nothing else moves the head: no idle looking-around, no nod when petted. Picking the robot up clears it, because the IMU uses the same lock. |
 | `"hold": true` | Torque stays on at rest, instead of being let go a moment after the servo stops. |
 | `"torque": false` | Let go now. Send `"hold": false` with it, or a held servo is only let go until its next move. |
@@ -139,7 +139,7 @@ Any of these, then answers as GET does:
 One thing is saved, in the robot's settings, and survives a reboot:
 
 | | |
-|---|---|
+| --- | --- |
 | `"servo": "yaw" \| "pitch", "zero": "here"` | Where that servo is now becomes its 0 degrees. The same home position the setup menu sets, one servo at a time. |
 | `"servo": "yaw" \| "pitch", "zero": "default"` | Back to the build's default zero (460 for yaw, 620 for pitch). |
 

@@ -49,7 +49,7 @@ the upper lid slide out of view when the eye opens.
 Everything is driven by the animation system that already ships:
 
 | Behaviour | Source | Drives |
-|---|---|---|
+| --- | --- | --- |
 | Random blinking | `modifiers/blink.h` | upper lid position |
 | Lip sync while speaking | `modifiers/speaking.h` | mouth frame, every 180 ms |
 | Idle breathing drift | `modifiers/breath.h` | whole-eye and mouth position |
@@ -160,7 +160,7 @@ stretch at that rate does not read as talking.
 `SpeakingModifier` picks a random weight each flip, which the rig maps to a frame:
 
 | Weight | Frame (of 3) | Your art |
-|---|---|---|
+| --- | --- | --- |
 | 0–20 (shut) | 0 | closed line |
 | 40–74 (open) | 1 | mid |
 | 75–80 (open) | 2 | wide |
@@ -309,7 +309,7 @@ emotions:                     # optional -- all 21 already have defaults
 ### Key fields
 
 | Field | Meaning |
-|---|---|
+| --- | --- |
 | `socket_size` | The clip window. Sclera and upper lid should match this height. |
 | `iris_parallax` | 0 = only the iris moves. 100 = the whole eye moves with it. **25 is a good default** — breathing reads as a gentle drift, a glance reads as the iris travelling inside a still eye. |
 | `iris_travel` | Auto-computed as `(sclera − iris) / 2` so the iris can never escape. Override to tighten it. |

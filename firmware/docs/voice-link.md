@@ -38,7 +38,7 @@ protocols, and the settings the cloud already stored in NVS (`mqtt`, `websocket`
 The device connects when it needs audio, sending `Authorization`, `Device-Id` and `Client-Id` headers.
 
 | Direction | Message | Meaning |
-|---|---|---|
+| --- | --- | --- |
 | Device to server | `hello` | Features and audio format: Opus, 16 kHz, mono, 60 ms frames |
 | Server to device | `hello` | Must have `transport: "websocket"`; we choose the playback rate, such as 24 kHz |
 | Device to server | binary | Microphone audio, one Opus frame per message |

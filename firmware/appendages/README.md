@@ -5,7 +5,7 @@ own, with its own version (Chad, 2 Dec 2026: "The Firmware would be recompiled w
 appendage list on the fly").
 
 | Folder | Kind | What it drives |
-|---|---|---|
+| --- | --- | --- |
 | `appendage_core/` | (always in) | The interface every kind implements, button events, night ceilings, the I2C bus |
 | `appendage_flashlight/` | `flashlight` | M5 Unit FlashLight (U152), torch mode, dimmed by chopping its enable line |
 | `appendage_button/` | `button` | A switch to ground: the Unit Key's key, the Unit Dual Button's two |

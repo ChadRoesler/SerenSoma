@@ -12,7 +12,7 @@ The firmware is the base: voice, servos, the neon rails, touch, the screen. An *
 anything plugged in on top of it. There are two kinds, sorted by what it would take to support them:
 
 | | **Described** | **Compiled** |
-|---|---|---|
+| --- | --- | --- |
 | What it is | Wiring plus behaviour the firmware already has built in | A driver with its own protocol |
 | How it gets on | An appendage file, imported or made on the Appendages tab (see "Appendage files") | Ticked in the Firmware tab, built, installed by OTA |
 | Changing it | Reboot | Rebuild |
@@ -30,7 +30,7 @@ has to say how they're wired.
 ### What the firmware already uses (from the code, 16 Nov 2026)
 
 | GPIO | Used by | Where in the code |
-|---|---|---|
+| --- | --- | --- |
 | 0 | I2S MCLK, and the boot button | `hal/board/config.h` |
 | 3, 35, 36, 37 | LCD (CS, D/C, SCK, MOSI); 35 is also SD MISO | `hal/board/stackchan.cc`, `hal/hal_sdcard.cpp` |
 | 4 | SD card CS | `hal/hal_sdcard.cpp` |
@@ -45,7 +45,7 @@ has to say how they're wired.
 ### What's left
 
 | GPIO | On the CoreS3 | Notes |
-|---|---|---|
+| --- | --- | --- |
 | 1, 2 | Port A (red) | External I2C by convention, but nothing in this firmware uses it |
 | 8, 9 | Port B (black) | **Measured 18 Nov 2026:** the yellow Grove wire is G9, the white is G8. A FlashLight in Port B is switched by G9. |
 | 17, 18 | Port C (blue) | **The LLM module's**, by its own silkscreen (see the open questions) |
@@ -65,7 +65,7 @@ shunt in the battery line. It is the only thing on the robot that measures curre
 ### What the planned parts want
 
 | Part | Pins | Notes |
-|---|---|---|
+| --- | --- | --- |
 | LLM module | 2 (UART) | On the CoreS3 the module's UART lands on the Port C position, G17/G18 (as M5's examples have it: RX 18, TX 17). If that holds, **a flashlight can't go in Port C**. |
 | Flashlight ×2, stock | 1 each (EN) | |
 | Flashlight ×2, with the dimming mod | 2 each (EN + FLASH) | See the flashlight section |
@@ -126,7 +126,7 @@ does not have (the camera already went away for want of 3 KB). So:
 1. **A kind is a driver in the firmware: few, generic, written once.**
 
    | Kind | Does | Covers |
-   |---|---|---|
+   | --- | --- | --- |
    | `switch` | One pin, on or off | A plain light, a relay, a buzzer |
    | `pwm` | A level on a pin, through a curve the file supplies | The flashlight, any dimmable LED |
    | `i2c` | Named registers on one address; only the listed ones, only the listed values | The fan, most M5 modules |
@@ -309,7 +309,7 @@ light on (a stand-in for current, good to about ±15 mV; it is not a light measu
 frame was taken). Steady on dipped the input about 90 mV.
 
 | EN chopped at | 80% on | 60% | 40% | 20% | 10% |
-|---|---|---|---|---|---|
+| --- | --- | --- | --- | --- | --- |
 | 200 Hz | 89 (at 90%) | 79 | 39 | nothing at 30% and below | 0 |
 | 1 kHz | 69 | 50 | 32 | 16 | |
 | 2 kHz | 76 | 46 | 38 | 9 | 4 |
@@ -330,7 +330,7 @@ Chad watching the light in his dark office, three runs on G9. The USB-sag measur
 about 8% on, so this is eyes only.
 
 | Run | Settings | What he saw |
-|---|---|---|
+| --- | --- | --- |
 | 1 kHz, wide | 10, 20, 40, 60, 80% on, then steady | All six, and "way too bright even at the lowest" |
 | 1 kHz, narrow | pulses of 80, 60, 40, 30, 20, 10 µs (8 to 1% on) | Only the first two, and those two "were perfect" |
 | ~100 µs pulse, longer gaps | gaps of 1.0, 1.5, 2.0, 2.5, 3.0 ms (9 to 3% on) | All five |
@@ -364,7 +364,7 @@ So `level` (`hal_appendages.cpp`, `drive_for`) is a share of torch's **light**, 
 length against light measured that day:
 
 | Level | Light | Rate | Pulse |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | 1 | 0.6% | 200 Hz | 80 µs |
 | 10 | 1.0% | 200 Hz | 96 µs |
 | 20 | 1.6% | 308 Hz | 100 µs |
@@ -450,7 +450,7 @@ speaker move onto it, which would free room on the core for the camera; it has t
 own boot, and 32 GB of eMMC to keep things on. What's known and what isn't:
 
 | | What we know | From |
-|---|---|---|
+| --- | --- | --- |
 | Its own computer | Yes: the AX630C runs its own Linux (`/opt`, `swupdate`, `containerd` in M5's guide) and boots on its own, about a minute | M5's ADB guide; the bench, 18 Nov |
 | What it runs | Ubuntu 22.04 (jammy, arm64). Software comes by `apt` from M5's StackFlow repo (`repo.llm.m5stack.com`): `llm-sys`, `llm-audio`, `llm-kws`, `llm-vad`, `llm-asr`, `llm-whisper` (whisper-tiny), `llm-llm`, `llm-vlm`, `llm-camera`, `llm-tts`, `llm-melotts`, plus model packages. Shell by ADB over its USB-C, or SSH as `root` (default password `123456`, to change before it ever sees a network) | M5's software and config pages, read 19 Nov |
 | Its network | **None of its own that M5 documents.** Ethernet only through the Debug Board or the LLM Mate. So it reaches the house through the core, over the UART | same |
@@ -505,7 +505,7 @@ the mic-light rule and the connections live in its README. What stays here is th
 ## The robot's API
 
 | Route | Does |
-|---|---|
+| --- | --- |
 | `GET /api/appendages` | Every configured appendage: `name`, `kind`, `pins`, `ok`, `error`, `state` (on, level, last press…), `telemetry` |
 | `POST /api/appendages/<name>` | `{"action": "...", ...}`, the kind's own actions; unknown ones are refused with the list of known ones |
 | `POST /api/appendages/<name>/test` | That kind's self-test (below); the answer says what to look for, because a robot can't see its own light |
@@ -516,7 +516,7 @@ MCP gets **one** tool, `appendage {name, action, args}`, and the Workbench gets 
 ### The self-tests (the Diagnostics pane)
 
 | Kind | Test |
-|---|---|
+| --- | --- |
 | flashlight | Torch on 1 s, each flash level once at 8 s spacing (or one level, for impatient people), a fade if modded. You confirm by eye. |
 | fan | Ramp 0 to 100 and back; reports the duty, and RPM if the fan has a tach wire and a pin for it |
 | button / dual_button / switch | Live: each press, release and hold, with timestamps, until you stop |

@@ -14,7 +14,7 @@ what it keeps, and where it sends things. That comes first.
 ## What it senses, what it keeps, and where it goes
 
 | | When it's on | What's kept | Where it goes |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | **Microphone** | Only after a tap on the screen, or when the mind calls you. There's no wake word: nothing listens for one. A call the mind starts is deaf, and hangs up when it's done speaking, unless you were talking to it in the last three minutes; then it stays open a few seconds for your answer. Any open channel hangs up after a quiet minute. | Each thing you say, as a WAV under the state folder's `heard/` and its transcript in `heard.jsonl`. Clips with no words in them are deleted. | Transcribed by the speech service your Lodestar points at (`/api/v1/hear`; Whisper on your own box in the reference setup). |
 | **Camera** | Only when asked for one picture over the control API. Nothing takes a photo on its own, and the console doesn't have a camera button. | Nothing on the robot. The JPEG goes to whoever asked. | Only to that caller. |
 | **Head touch** (three zones on top) and **screen touch** | Always: they make the face react. | Each touch, what it was read as and which face it brought up, in the state folder's `touch.jsonl`. | Nowhere off the box. |
@@ -32,7 +32,7 @@ All of it lives in the voice server's state folder, `~/seren-soma/state/` by def
 ## What's here
 
 | | |
-|---|---|
+| --- | --- |
 | [`firmware/`](firmware/) | The robot's firmware, ESP-IDF 6.1 on the CoreS3. Sprite faces, the token-guarded control API, the light rails, the head sensor, sending a face over Wi-Fi. [`firmware/docs/custom-faces.md`](firmware/docs/custom-faces.md) is the face format; [`firmware/docs/bench.md`](firmware/docs/bench.md) is how touch gets from the pad to the face, and the bench for charting the pads and testing the neck. |
 | [`SerenSoma/`](SerenSoma/) | `seren-soma`, the nervous system, as a Python package. Speaks the robot's voice protocol, hears through the speech service, reads the head sensor into strokes, pokes, scritches and resting hands, and turns them into faces. Owns night mode and work hours. |
 | `firmware/tools/` | `emotion_cycle.py`: walk the robot through every emotion, to check a face on the real screen. Making faces (Face Studio, `face.py`) moved to [SerenPsycheion](https://github.com/ChadRoesler/SerenPsycheion) on 9 Nov 2026. |
@@ -71,7 +71,7 @@ Every call needs `X-StackChan-Token`, set in `soma.yaml` on the robot's SD card
 calls from anything on the network, and says so in its boot log.
 
 | | |
-|---|---|
+| --- | --- |
 | `GET /api/status` | Uptime, battery, heap, the face, what each LED shows, the settings. |
 | `POST /api/sound` | Play one of the face's own sounds (`snd_<name>.ogg` from the card), on the robot itself. `GET /api/touch-spots` lists them. |
 | `POST /api/config` | The `soma.yaml` keys over the network (Wi-Fi, voice server, token, tailnet), saved, never echoed back. `reboot: true` to apply them. |
@@ -100,7 +100,7 @@ every setting.
 token for its voice connection, and the check-in only answers the robot's own address.
 
 | | |
-|---|---|
+| --- | --- |
 | `GET /viewer` | The page that builds the body: is it alive, **Set up** (the robot's Wi-Fi, voice server, token and tailnet, sent to it or as a `soma.yaml` for its card), **Firmware** (fetch a release or stage your own build, then install it), and its log for whoever's helping. No token to open the page; the 🔑 asks for it. Faces and touch are SerenPsycheion's. |
 | `POST /say` | Speak through the robot (`wake` opens the channel to do it). |
 | `GET`/`POST /settings` | Night (hours and caps for lights, speaker and screen), work hours, and how long unbroken scratching takes to tip the face over. |

@@ -48,7 +48,7 @@ hears every body. **This has to exist before a second body gets a voice channel.
    `step`). Occupancy is stored and not acted on yet.
 
    | Route | What |
-   |---|---|
+   | --- | --- |
    | `GET /bodies` | The table |
    | `POST /bodies` | `{"name", "url", "bench"?, "occupant"?}`: list a body |
    | `POST /bodies/<name>` | `{"occupant"?, "bench"?, "url"?, "rename"?}`; `occupant: null` leaves it vacant |

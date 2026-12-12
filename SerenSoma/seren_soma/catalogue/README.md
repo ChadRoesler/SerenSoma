@@ -6,7 +6,7 @@ named `<maker>-<part>.appendage.yaml`. The format is in `firmware/docs/appendage
 "Appendage files".
 
 | File | Part | Kind |
-|---|---|---|
+| --- | --- | --- |
 | `m5-flashlight-u152.appendage.yaml` | M5 Unit FlashLight (U152), stock | `pwm` |
 | `m5-module-fan-v11.appendage.yaml` | M5 Module Fan v1.1 (M013-V11) | `i2c` |
 
