@@ -84,7 +84,7 @@ calls from anything on the network, and says so in its boot log.
 
 ## The voice server, `seren-soma` (port 7480)
 
-```
+``` text
 pip install seren-soma
 seren-soma                  # reads ~/seren-soma/seren-soma.yaml
 seren-soma --describe       # one line of JSON, for installers
